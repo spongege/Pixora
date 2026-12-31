@@ -1,0 +1,47 @@
+name: Build & Test Pixora
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  c-cores-tests:
+    name: C11 Emulation Cores Tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run C11 core test suite
+        run: make test-c
+
+  macos-and-ios-build:
+    name: Build macOS App & Unsigned iOS IPA
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run C11 core tests on Apple Silicon
+        run: make test-c
+
+      - name: Run SwiftPM tests
+        run: swift test
+
+      - name: Build macOS .app bundle
+        run: |
+          chmod +x scripts/build-macos-app.sh scripts/build-ios-ipa.sh scripts/generate-xcode-project.sh
+          ./scripts/build-macos-app.sh
+          mkdir -p build/artifacts
+          (cd build/macos && zip -r ../artifacts/Pixora-macOS.zip Pixora.app)
+
+      - name: Install XcodeGen & build unsigned iOS IPA for sideloading
+        run: |
+          brew install xcodegen
+          ./scripts/build-ios-ipa.sh
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixora-builds
+          path: build/artifacts/*

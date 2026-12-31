@@ -1,0 +1,42 @@
+# Build artifacts
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcarchive
+*.ipa
+*.dmg
+*.app/
+Pixora.xcodeproj/xcuserdata/
+Pixora.xcodeproj/project.xcworkspace/xcuserdata/
+
+# User & IDE files
+.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Local test binaries & generated cores
+Tests/CCoresTests/test_cores
+Tests/CCoresTests/mock_core.*
+Tests/CCoresTests/mock_libretro_core.*
+*.o
+*.dylib
+*.so
+
+# User ROMs & saves (never commit ROMs)
+ROMs/
+Saves/
+*.nes
+*.gb
+*.gbc
+*.gba
+*.sfc
+*.smc
+*.gen
+*.smd
+*.ch8
+*.sav
+*.pxstate
