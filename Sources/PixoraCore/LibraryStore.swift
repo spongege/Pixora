@@ -4,6 +4,7 @@ import Foundation
 public actor LibraryStore {
     private let paths: PixoraPaths
     private var games: [UUID: GameEntry] = [:]
+    private var loaded = false
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
@@ -24,11 +25,13 @@ public actor LibraryStore {
         let url = paths.libraryIndexURL
         guard FileManager.default.fileExists(atPath: url.path) else {
             games = [:]
+            loaded = true
             return []
         }
         let data = try Data(contentsOf: url)
         let list = try decoder.decode([GameEntry].self, from: data)
         games = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
+        loaded = true
         return sortedGames(by: .recentlyPlayed)
     }
 
@@ -44,9 +47,76 @@ public actor LibraryStore {
         games.values.first { $0.sha256 == sha256 }
     }
 
+    /// Import and index a ROM as one actor operation, including simultaneous Inbox and Files imports.
+    func insertROM(_ entry: GameEntry, data: Data) throws -> (entry: GameEntry, isDuplicate: Bool) {
+        if !loaded { _ = try load() }
+        if let existing = game(sha256: entry.sha256) {
+            let url = paths.romURL(for: existing)
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try data.write(to: url, options: .atomic)
+            }
+            return (existing, true)
+        }
+        let url = paths.romURL(for: entry)
+        try data.write(to: url, options: .atomic)
+        games[entry.id] = entry
+        do {
+            try persist()
+        } catch {
+            games.removeValue(forKey: entry.id)
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+        return (entry, false)
+    }
+
     public func upsert(_ entry: GameEntry) throws {
         games[entry.id] = entry
         try persist()
+    }
+
+    func insertDiscSet(_ disc: DiscSet) throws -> (entry: GameEntry, isDuplicate: Bool) {
+        if !loaded { _ = try load() }
+        if let existing = game(sha256: disc.digest) { return (existing, true) }
+        try paths.ensureDirectoriesExist()
+        let fm = FileManager.default
+        let base = paths.romsDirectory.appendingPathComponent(ConsoleSystem.ps1.rawValue)
+        let entry = GameEntry(
+            title: ROMHeaderParser.sanitizeDisplayTitle(from: disc.entryName), system: .ps1,
+            romRelativePath: "ps1/\(disc.digest)/\(disc.entryName)", originalFileName: disc.entryName,
+            sha256: disc.digest, fileSizeBytes: disc.files.values.reduce(Int64(0)) { $0 + Int64($1.count) },
+            hasBatteryRAM: true, mapperInfo: "PlayStation Disc"
+        )
+        let staging = base.appendingPathComponent(".\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+        for (name, data) in disc.files {
+            let file = staging.appendingPathComponent(name)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file)
+        }
+        let destination = base.appendingPathComponent(disc.digest)
+        // A previous interrupted import can leave a complete directory awaiting its index.
+        let alreadyStaged = fm.fileExists(atPath: destination.path)
+        if !alreadyStaged { try fm.moveItem(at: staging, to: destination) }
+        do {
+            try upsert(entry)
+        } catch {
+            games.removeValue(forKey: entry.id)
+            if !alreadyStaged { try? fm.removeItem(at: destination) }
+            throw error
+        }
+        return (entry, false)
+    }
+
+    private func contentURL(for game: GameEntry) -> URL {
+        let url = paths.romURL(for: game)
+        let components = game.romRelativePath.split(separator: "/")
+        if components.count == 3, components[0] == "ps1", String(components[1]) == game.sha256,
+           GameLaunchLink.url(for: game) != nil {
+            return url.deletingLastPathComponent()
+        }
+        return url
     }
 
     public func toggleFavorite(id: UUID) throws -> GameEntry? {
@@ -88,11 +158,67 @@ public actor LibraryStore {
         return entry
     }
 
+    public func updateOverrides(id: UUID, overrides: GameOverrides?) throws -> GameEntry? {
+        guard var entry = games[id] else { return nil }
+        let cleaned = (overrides?.isEmpty == true) ? nil : overrides
+        entry.overrides = cleaned
+        entry.preferredCoreID = cleaned?.preferredCoreID
+        games[id] = entry
+        try persist()
+        return entry
+    }
+
+    public func setCollections(id: UUID, collections: [String]) throws -> GameEntry? {
+        guard var entry = games[id] else { return nil }
+        let normalized = Array(Set(
+            collections
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )).sorted()
+        entry.collections = normalized.isEmpty ? nil : normalized
+        games[id] = entry
+        try persist()
+        return entry
+    }
+
+    public func allCollectionNames() -> [String] {
+        var names = Set<String>()
+        for g in games.values {
+            if let cols = g.collections { names.formUnion(cols) }
+        }
+        return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    public func batchSetFavorite(ids: Set<UUID>, isFavorite: Bool) throws {
+        var changed = false
+        for id in ids {
+            if var entry = games[id] {
+                entry.isFavorite = isFavorite
+                games[id] = entry
+                changed = true
+            }
+        }
+        if changed { try persist() }
+    }
+
+    public func batchDelete(ids: Set<UUID>, deleteFiles: Bool = true) throws {
+        for id in ids {
+            guard let entry = games.removeValue(forKey: id) else { continue }
+            if deleteFiles {
+                let fm = FileManager.default
+                try? fm.removeItem(at: contentURL(for: entry))
+                if let artURL = paths.artworkURL(for: entry) { try? fm.removeItem(at: artURL) }
+                try? fm.removeItem(at: paths.saveStateDirectory(for: entry.id))
+            }
+        }
+        try persist()
+    }
+
     public func delete(id: UUID, deleteFiles: Bool = true) throws {
         guard let entry = games.removeValue(forKey: id) else { return }
         if deleteFiles {
             let fm = FileManager.default
-            let romURL = paths.romURL(for: entry)
+            let romURL = contentURL(for: entry)
             try? fm.removeItem(at: romURL)
             if let artURL = paths.artworkURL(for: entry) {
                 try? fm.removeItem(at: artURL)

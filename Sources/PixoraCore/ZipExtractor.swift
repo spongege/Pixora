@@ -3,6 +3,7 @@ import Compression
 
 public struct ZipEntry: Sendable {
     public let fileName: String
+    public let relativePath: String
     public let data: Data
 }
 
@@ -49,11 +50,13 @@ public enum ZipExtractor {
         guard cdOffset >= 0, cdOffset < bytes.count else { throw ZipExtractorError.invalidArchive }
 
         var results: [ZipEntry] = []
+        var totalSize = 0
         var cursor = cdOffset
 
         for _ in 0..<totalEntries {
-            guard cursor + 46 <= bytes.count else { break }
-            guard readUInt32(bytes, cursor) == 0x02014B50 else { break }
+            guard cursor + 46 <= bytes.count, readUInt32(bytes, cursor) == 0x02014B50 else {
+                throw ZipExtractorError.invalidArchive
+            }
 
             let compressionMethod = readUInt16(bytes, cursor + 10)
             let compressedSize = Int(readUInt32(bytes, cursor + 20))
@@ -68,14 +71,17 @@ public enum ZipExtractor {
             cursor += 46 + nameLen + extraLen + commentLen
 
             // Skip directories and macOS resource forks
-            if rawName.hasSuffix("/") || rawName.contains("__MACOSX/") || rawName.hasPrefix(".") {
+            let hiddenMember = rawName.split(separator: "/").contains { $0.hasPrefix(".") && $0 != "." && $0 != ".." }
+            if rawName.hasSuffix("/") || rawName.contains("__MACOSX/") || hiddenMember {
                 continue
             }
             // Strip any directory prefix to prevent path traversal
             let safeName = (rawName as NSString).lastPathComponent
             if safeName.isEmpty || safeName.hasPrefix(".") { continue }
+            let relativePath = DiscSet.safePath(rawName) ? rawName : safeName
 
-            guard uncompressedSize <= maxUncompressedBytes else {
+            totalSize += uncompressedSize
+            guard uncompressedSize <= maxUncompressedBytes, totalSize <= 512 * 1024 * 1024 else {
                 throw ZipExtractorError.entryTooLarge(safeName)
             }
 
@@ -94,10 +100,12 @@ public enum ZipExtractor {
 
             switch compressionMethod {
             case 0: // Stored
-                results.append(ZipEntry(fileName: safeName, data: payloadSlice))
+                guard payloadSlice.count == uncompressedSize else { throw ZipExtractorError.invalidArchive }
+                results.append(ZipEntry(fileName: safeName, relativePath: relativePath, data: payloadSlice))
             case 8: // Raw Deflate (COMPRESSION_ZLIB in Apple Compression decodes raw deflate)
                 let decoded = try inflateRawDeflate(payloadSlice, expectedSize: uncompressedSize)
-                results.append(ZipEntry(fileName: safeName, data: decoded))
+                guard decoded.count == uncompressedSize else { throw ZipExtractorError.invalidArchive }
+                results.append(ZipEntry(fileName: safeName, relativePath: relativePath, data: decoded))
             default:
                 throw ZipExtractorError.unsupportedCompression(compressionMethod)
             }

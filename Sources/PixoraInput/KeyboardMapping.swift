@@ -31,15 +31,18 @@ public struct KeyboardMapping: Codable, Sendable, Equatable {
         RetroButton.y.rawValue:      0,   // A
         RetroButton.l.rawValue:      12,  // Q
         RetroButton.r.rawValue:      14,  // E
+        RetroButton.l2.rawValue:     8,   // C (N64 Z / PS1 L2)
+        RetroButton.r2.rawValue:     9,   // V (PS1 R2 / DS Mic)
         RetroButton.start.rawValue:  36,  // Return
-        RetroButton.select.rawValue: 51   // Delete / Backspace
+        RetroButton.select.rawValue: 51,  // Delete / Backspace
+        RetroButton.cUp.rawValue:    34,  // I (N64 C-Up)
+        RetroButton.cDown.rawValue:  40,  // K (N64 C-Down)
+        RetroButton.cLeft.rawValue:  38,  // J (N64 C-Left)
+        RetroButton.cRight.rawValue: 37   // L (N64 C-Right)
     ]
 
-    /// Secondary alternate keys (J/K for B/A) active alongside primary arrows + Z/X.
-    private static let alternateBindings: [UInt16: RetroButton] = [
-        38: .b,     // J
-        40: .a      // K
-    ]
+    /// Secondary alternate keys (none conflicting with N64 C-buttons).
+    private static let alternateBindings: [UInt16: RetroButton] = [:]
 
     public func keyCode(for button: RetroButton) -> UInt16 {
         buttonToKeyCode[button.rawValue] ?? Self.defaultBindings[button.rawValue] ?? 0
@@ -84,7 +87,9 @@ public struct KeyboardMapping: Codable, Sendable, Equatable {
         case 13: return "W"
         case 14: return "E"
         case 15: return "R"
+        case 34: return "I"
         case 36: return "Return"
+        case 37: return "L"
         case 38: return "J"
         case 40: return "K"
         case 48: return "Tab"

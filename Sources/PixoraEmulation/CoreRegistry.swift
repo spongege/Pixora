@@ -1,7 +1,7 @@
 import Foundation
 import PixoraCore
 
-/// Discovers and instantiates built-in C11 cores and optional external dynamic cores.
+/// Discovers and instantiates bundled zero-config production cores and built-in C11 fallback cores.
 public struct CoreRegistry: Sendable {
     private let paths: PixoraPaths
 
@@ -12,35 +12,35 @@ public struct CoreRegistry: Sendable {
     public static let builtInDescriptors: [CoreDescriptor] = [
         CoreDescriptor(
             id: NESCore.identifier,
-            displayName: "Pixora NES (Built-in)",
-            version: "0.1.0",
+            displayName: "Pixora NES (Fallback C11)",
+            version: "0.2.0",
             supportedSystems: [.nes],
             isBuiltIn: true
         ),
         CoreDescriptor(
             id: GameBoyCore.identifier,
-            displayName: "Pixora Game Boy / GBC (Built-in)",
-            version: "0.1.0",
+            displayName: "Pixora Game Boy / GBC (Fallback C11)",
+            version: "0.2.0",
             supportedSystems: [.gb, .gbc],
             isBuiltIn: true
         ),
         CoreDescriptor(
             id: Chip8Core.identifier,
             displayName: "Pixora CHIP-8 (Built-in)",
-            version: "0.1.0",
+            version: "0.2.0",
             supportedSystems: [.chip8],
             isBuiltIn: true
         )
     ]
 
-    /// Lists all available built-in and dynamically discovered external cores.
+    /// Lists all bundled production cores (highest priority), user-installed cores, and built-in fallback cores.
     public func allAvailableCores() -> [CoreDescriptor] {
-        var result = Self.builtInDescriptors
-        result.append(contentsOf: discoverExternalCores())
+        var result = discoverDynamicCores()
+        result.append(contentsOf: Self.builtInDescriptors)
         return result
     }
 
-    /// Lists all installed cores supporting a given console system.
+    /// Lists all installed cores supporting a given console system (production cores first).
     public func cores(for system: ConsoleSystem) -> [CoreDescriptor] {
         allAvailableCores().filter { $0.supportedSystems.contains(system) }
     }
@@ -49,16 +49,22 @@ public struct CoreRegistry: Sendable {
         !cores(for: system).isEmpty
     }
 
-    /// Resolves and instantiates the preferred or default core for a game.
-    public func makeCore(for game: GameEntry) throws -> any EmulatorCore {
+    /// Resolves and instantiates the preferred or highest-accuracy bundled core for a game.
+    public func makeCore(for game: GameEntry, restoring requiredCoreID: String? = nil) throws -> any EmulatorCore {
         let candidates = cores(for: game.system)
         let selected: CoreDescriptor?
-        if let preferredID = game.preferredCoreID,
+        if let requiredCoreID {
+            guard let match = candidates.first(where: { $0.id == requiredCoreID }) else {
+                throw EmulationError.coreLoadFailed("This save needs the core '\(requiredCoreID)'. Your save has been kept.")
+            }
+            selected = match
+        } else if let preferredID = game.preferredCoreID,
            let matched = candidates.first(where: { $0.id == preferredID }) {
             selected = matched
         } else {
-            // Prefer built-in cores for zero-setup reliability; fallback to external dynamic cores
-            selected = candidates.first(where: \.isBuiltIn) ?? candidates.first
+            // Prioritize bundled production cores (FCEUmm, Gambatte, VBA-Next, Snes9x, Genesis Plus GX, Beetle PCE)
+            // and fall back automatically to built-in C11 cores if running an unbundled dev build.
+            selected = candidates.first
         }
 
         guard let descriptor = selected else {
@@ -70,9 +76,9 @@ public struct CoreRegistry: Sendable {
     public func instantiate(descriptor: CoreDescriptor, system: ConsoleSystem) throws -> any EmulatorCore {
         if descriptor.isBuiltIn {
             switch descriptor.id {
-            case NESCore.identifier:   return NESCore()
+            case NESCore.identifier:     return NESCore()
             case GameBoyCore.identifier: return GameBoyCore(system: system)
-            case Chip8Core.identifier: return Chip8Core()
+            case Chip8Core.identifier:   return Chip8Core()
             default:
                 throw EmulationError.coreLoadFailed("Unknown built-in core ID: \(descriptor.id)")
             }
@@ -80,7 +86,7 @@ public struct CoreRegistry: Sendable {
         return try LibretroCore(descriptor: descriptor, system: system, paths: paths)
     }
 
-    /// Imports a user-supplied `.dylib` dynamic core into Pixora's managed `Cores/` directory.
+    /// Imports an optional additional `.dylib` dynamic core into Pixora's managed `Cores/` directory.
     @discardableResult
     public func installExternalCore(from sourceURL: URL) throws -> URL {
         let scoped = sourceURL.startAccessingSecurityScopedResource()
@@ -96,21 +102,33 @@ public struct CoreRegistry: Sendable {
         return dest
     }
 
-    private func discoverExternalCores() -> [CoreDescriptor] {
-        var searchDirs: [URL] = [paths.coresDirectory]
+    private func discoverDynamicCores() -> [CoreDescriptor] {
+        var searchDirs: [(url: URL, bundled: Bool)] = []
         if let frameworks = Bundle.main.privateFrameworksURL {
-            searchDirs.append(frameworks)
+            searchDirs.append((frameworks, true))
         }
+        // Also check executable-adjacent Frameworks & local dev build/cores/macos on macOS
+        #if os(macOS)
+        if let execDir = Bundle.main.executableURL?.deletingLastPathComponent() {
+            searchDirs.append((execDir.appendingPathComponent("../Frameworks", isDirectory: true).standardizedFileURL, true))
+        }
+        #if DEBUG
+        let devCores = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("build/cores/macos", isDirectory: true)
+        searchDirs.append((devCores, true))
+        #endif
+        searchDirs.append((paths.coresDirectory, false))
+        #endif
 
         var found: [CoreDescriptor] = []
         var seenIDs = Set<String>()
         let fm = FileManager.default
 
-        for dir in searchDirs {
-            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+        for entry in searchDirs {
+            guard let items = try? fm.contentsOfDirectory(at: entry.url, includingPropertiesForKeys: nil) else {
                 continue
             }
-            for item in items {
+            for item in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 let ext = item.pathExtension.lowercased()
                 let binaryURL: URL
                 let stem: String
@@ -130,14 +148,14 @@ public struct CoreRegistry: Sendable {
                 let systems = inferSystems(forCoreName: stem)
                 guard !systems.isEmpty else { continue }
 
-                let coreID = "pixora.external.\(stem.lowercased())"
+                let coreID = "pixora.core.\(stem.lowercased())"
                 guard !seenIDs.contains(coreID) else { continue }
                 seenIDs.insert(coreID)
 
                 found.append(CoreDescriptor(
                     id: coreID,
-                    displayName: "\(stem) (External)",
-                    version: "Dynamic",
+                    displayName: friendlyCoreName(for: stem, bundled: entry.bundled),
+                    version: entry.bundled ? "Bundled" : "User",
                     supportedSystems: systems,
                     isBuiltIn: false,
                     binaryURL: binaryURL
@@ -151,10 +169,32 @@ public struct CoreRegistry: Sendable {
         let lower = name.lowercased()
         var matched: [ConsoleSystem] = []
         for sys in ConsoleSystem.allCases {
-            if sys.externalCoreCandidates.contains(where: { lower.contains($0.replacingOccurrences(of: "_libretro", with: "")) }) {
+            if sys.externalCoreCandidates.contains(where: {
+                let key = $0.replacingOccurrences(of: "_libretro", with: "")
+                return lower.contains(key)
+            }) {
                 matched.append(sys)
             }
         }
         return matched
+    }
+
+    private func friendlyCoreName(for stem: String, bundled: Bool) -> String {
+        let lower = stem.lowercased()
+        let base: String
+        if lower.contains("fceumm")               { base = "FCEUmm" }
+        else if lower.contains("gambatte")        { base = "Gambatte" }
+        else if lower.contains("vba_next")        { base = "VBA-Next (HLE BIOS)" }
+        else if lower.contains("mgba")            { base = "mGBA" }
+        else if lower.contains("snes9x")          { base = "Snes9x" }
+        else if lower.contains("melonds")         { base = "melonDS (FreeBIOS)" }
+        else if lower.contains("desmume")         { base = "DeSmuME" }
+        else if lower.contains("parallel_n64")    { base = "ParaLLEl N64" }
+        else if lower.contains("mupen64plus")     { base = "Mupen64Plus-Next" }
+        else if lower.contains("genesis_plus_gx") { base = "Genesis Plus GX" }
+        else if lower.contains("pcsx_rearmed")    { base = "PCSX-ReARMed (HLE BIOS)" }
+        else if lower.contains("pce_fast")        { base = "Beetle PCE Fast" }
+        else                                      { base = stem }
+        return bundled ? "\(base) (Bundled)" : "\(base) (Custom)"
     }
 }

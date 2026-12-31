@@ -33,8 +33,10 @@ struct SaveManagerView: View {
     @State private var states: [SaveStateRecord] = []
     @State private var batteryInfo: BatterySaveInfo?
     @State private var showImportBattery: Bool = false
+    @State private var showImportState: Bool = false
     @State private var exportDocument: BatterySaveExportDocument?
-    @State private var showExportBattery: Bool = false
+    @State private var exportDefaultName: String = "save.sav"
+    @State private var showExportDoc: Bool = false
     @State private var renamingState: SaveStateRecord?
     @State private var renameDraft: String = ""
     @State private var confirmDeleteBattery: Bool = false
@@ -103,14 +105,33 @@ struct SaveManagerView: View {
                     }
                 }
             }
+            .background(
+                Color.clear.fileImporter(
+                    isPresented: $showImportState,
+                    allowedContentTypes: [.data, .item],
+                    allowsMultipleSelection: false
+                ) { result in
+                    if case .success(let urls) = result, let url = urls.first {
+                        Task {
+                            do {
+                                let rec = try await coordinator.saveManager.importStateEnvelope(from: url, for: game)
+                                localMessage = "Imported save state as \(rec.label)."
+                                await reload()
+                            } catch {
+                                localMessage = error.localizedDescription
+                            }
+                        }
+                    }
+                }
+            )
             .fileExporter(
-                isPresented: $showExportBattery,
+                isPresented: $showExportDoc,
                 document: exportDocument,
                 contentType: .data,
-                defaultFilename: "\(game.title).sav"
+                defaultFilename: exportDefaultName
             ) { result in
                 if case .success = result {
-                    localMessage = "Exported \(game.title).sav"
+                    localMessage = "Exported \(exportDefaultName)"
                 }
             }
             .alert("Rename Save State", isPresented: Binding(
@@ -190,7 +211,8 @@ struct SaveManagerView: View {
                         Task {
                             if let data = await coordinator.saveManager.loadBatterySave(for: game) {
                                 exportDocument = BatterySaveExportDocument(data: data)
-                                showExportBattery = true
+                                exportDefaultName = "\(game.title).sav"
+                                showExportDoc = true
                             }
                         }
                     } label: {
@@ -222,6 +244,13 @@ struct SaveManagerView: View {
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button {
+                    showImportState = true
+                } label: {
+                    Label("Import", systemImage: "square.and.arrow.down")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
                 if isInGame {
                     Button {
                         Task { await createNewManualSlot() }
@@ -270,6 +299,15 @@ struct SaveManagerView: View {
                             onRename: {
                                 renameDraft = record.label
                                 renamingState = record
+                            },
+                            onExport: {
+                                Task {
+                                    if let data = try? await coordinator.saveManager.exportStateEnvelope(record) {
+                                        exportDocument = BatterySaveExportDocument(data: data)
+                                        exportDefaultName = "\(game.title)_\(record.label).pxstate"
+                                        showExportDoc = true
+                                    }
+                                }
                             },
                             onDelete: { Task { await deleteRecord(record) } }
                         )
@@ -349,6 +387,7 @@ private struct SaveStateCard: View {
     let onOverwrite: () -> Void
     let onToggleLock: () -> Void
     let onRename: () -> Void
+    let onExport: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
@@ -408,7 +447,7 @@ private struct SaveStateCard: View {
                 .tint(PixoraTheme.accentMint)
                 .foregroundStyle(.black)
 
-                if isInGame && !record.isLocked {
+                if isInGame && !record.isLocked && !record.isAutoSave {
                     Button(action: onOverwrite) {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.caption)
@@ -424,6 +463,9 @@ private struct SaveStateCard: View {
                     }
                     Button(action: onRename) {
                         Label("Rename", systemImage: "pencil")
+                    }
+                    Button(action: onExport) {
+                        Label("Export .pxstate", systemImage: "square.and.arrow.up")
                     }
                     if !record.isLocked {
                         Divider()

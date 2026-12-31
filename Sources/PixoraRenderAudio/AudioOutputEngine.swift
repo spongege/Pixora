@@ -69,11 +69,21 @@ public final class AudioOutputEngine {
 
     private var currentVolume: Float = 0.85
     private var currentMuted: Bool = false
+    private var respectSilentSwitch: Bool = true
+    private var mixWithBackgroundAudio: Bool = true
 
     public init() {}
 
     deinit {
         engine.stop()
+    }
+
+    public func configureAudioBehavior(respectSilentSwitch: Bool, mixWithBackgroundAudio: Bool) {
+        self.respectSilentSwitch = respectSilentSwitch
+        self.mixWithBackgroundAudio = mixWithBackgroundAudio
+        if isStarted {
+            configureAudioSessionIfNeeded()
+        }
     }
 
     public func start(ringBuffer: OpaquePointer?, sampleRate: Double = 44100.0) {
@@ -229,7 +239,13 @@ public final class AudioOutputEngine {
     private func configureAudioSessionIfNeeded() {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, options: [])
+        if respectSilentSwitch {
+            let category: AVAudioSession.Category = mixWithBackgroundAudio ? .ambient : .soloAmbient
+            try? session.setCategory(category, mode: .default, options: [])
+        } else {
+            let options: AVAudioSession.CategoryOptions = mixWithBackgroundAudio ? [.mixWithOthers] : []
+            try? session.setCategory(.playback, mode: .default, options: options)
+        }
         try? session.setPreferredIOBufferDuration(0.005)
         try? session.setActive(true)
         #endif

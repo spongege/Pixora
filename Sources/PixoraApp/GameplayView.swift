@@ -4,15 +4,18 @@ import PixoraEmulation
 import PixoraRenderAudio
 import PixoraInput
 
-/// Unified game runner screen delivering a native desktop window on macOS and an authentic handheld console on iPhone.
+/// Unified game runner delivering a native desktop window on macOS and an authentic console handheld on iPhone,
+/// with a translucent handheld Pause Grid Overlay, Save States, Cheats, Hold-Lock/Turbo, Shaders, and Screenshots.
 struct GameplayView: View {
     @EnvironmentObject private var coordinator: AppCoordinator
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var session: EmulationSession
     @EnvironmentObject private var controllerManager: GameControllerManager
+    @EnvironmentObject private var inputAggregator: InputAggregator
 
-    @State private var showPauseMenu: Bool = false
+    @State private var showPauseOverlay: Bool = false
     @State private var showSaveManager: Bool = false
+    @State private var showCheats: Bool = false
 
     private var activeGame: GameEntry? { session.activeGame }
 
@@ -26,7 +29,7 @@ struct GameplayView: View {
             iosGameplayLayout
             #endif
 
-            // Floating status toast (e.g. "Quick Saved", "Loaded Slot 1")
+            // Floating status toast (e.g. "Quick Saved", "Screenshot Saved", "Applied 2 Cheat(s)")
             if let toast = session.statusToast {
                 VStack {
                     Text(toast)
@@ -41,45 +44,61 @@ struct GameplayView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
                 .animation(.easeOut(duration: 0.2), value: session.statusToast)
             }
+
+            // Translucent Handheld Console Pause Grid Overlay
+            if showPauseOverlay {
+                HandheldPauseOverlay(
+                    game: activeGame,
+                    onResume: {
+                        showPauseOverlay = false
+                        session.resume()
+                    },
+                    onOpenSaves: {
+                        showPauseOverlay = false
+                        showSaveManager = true
+                    },
+                    onOpenCheats: {
+                        showPauseOverlay = false
+                        showCheats = true
+                    },
+                    onScreenshot: {
+                        _ = session.saveScreenshotToDisk()
+                        coordinator.haptics.triggerActionConfirm()
+                    },
+                    onExit: {
+                        showPauseOverlay = false
+                        Task { await coordinator.exitGameplay() }
+                    }
+                )
+                .transition(.opacity)
+                .animation(.easeOut(duration: 0.16), value: showPauseOverlay)
+            }
         }
         .onChange(of: coordinator.pauseMenuRequested) { _, requested in
             if requested {
-                showPauseMenu = true
+                showPauseOverlay = true
                 coordinator.pauseMenuRequested = false
             }
         }
-        .sheet(isPresented: $showPauseMenu, onDismiss: {
-            if !showSaveManager && session.state == .paused {
-                session.resume()
-            }
-        }) {
-            PauseMenuSheet(
-                onResume: {
-                    showPauseMenu = false
-                    session.resume()
-                },
-                onOpenSaves: {
-                    showPauseMenu = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        showSaveManager = true
-                    }
-                },
-                onExit: {
-                    showPauseMenu = false
-                    Task { await coordinator.exitGameplay() }
-                }
-            )
-        }
         .sheet(isPresented: $showSaveManager, onDismiss: {
-            if session.state == .paused {
+            if !showPauseOverlay && !showCheats && session.state == .paused {
                 session.resume()
             }
         }) {
             if let game = activeGame {
                 SaveManagerView(game: game, isInGame: true)
                     #if os(macOS)
-                    .frame(minWidth: 560, minHeight: 460)
+                    .frame(minWidth: 580, minHeight: 480)
                     #endif
+            }
+        }
+        .sheet(isPresented: $showCheats, onDismiss: {
+            if !showPauseOverlay && !showSaveManager && session.state == .paused {
+                session.resume()
+            }
+        }) {
+            if let game = activeGame {
+                CheatsView(game: game, isInGame: true)
             }
         }
     }
@@ -89,7 +108,7 @@ struct GameplayView: View {
     #if os(macOS)
     private var macGameplayLayout: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button {
                     Task { await coordinator.exitGameplay() }
                 } label: {
@@ -116,7 +135,12 @@ struct GameplayView: View {
 
                 HStack(spacing: 6) {
                     Button {
-                        session.togglePause()
+                        if showPauseOverlay {
+                            showPauseOverlay = false
+                            session.resume()
+                        } else {
+                            session.togglePause()
+                        }
                     } label: {
                         Image(systemName: session.state == .paused ? "play.fill" : "pause.fill")
                     }
@@ -143,6 +167,23 @@ struct GameplayView: View {
                         Label("Saves", systemImage: "opticaldiscdrive")
                     }
 
+                    if activeGame?.system.supportsCheats == true {
+                        Button {
+                            session.pause()
+                            showCheats = true
+                        } label: {
+                            Image(systemName: "wand.and.stars")
+                        }
+                        .help("Cheat Codes")
+                    }
+
+                    Button {
+                        _ = session.saveScreenshotToDisk()
+                    } label: {
+                        Image(systemName: "camera")
+                    }
+                    .help("Screenshot (⇧⌘3)")
+
                     Button {
                         session.toggleFastForward()
                     } label: {
@@ -150,6 +191,25 @@ struct GameplayView: View {
                             .foregroundStyle(session.isFastForwarding ? PixoraTheme.accentAmber : .primary)
                     }
                     .help("Fast-Forward (Space)")
+
+                    if activeGame?.system == .nds {
+                        Menu {
+                            ForEach(DSScreenLayout.allCases) { layout in
+                                Button {
+                                    settings.dsScreenLayout = layout
+                                } label: {
+                                    if settings.dsScreenLayout == layout {
+                                        Label(layout.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(layout.displayName)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "rectangle.split.1x2")
+                        }
+                        .help("DS Screen Layout")
+                    }
 
                     Menu {
                         ForEach(VideoFilter.allCases) { f in
@@ -176,10 +236,11 @@ struct GameplayView: View {
 
                     Button {
                         session.pause()
-                        showPauseMenu = true
+                        showPauseOverlay = true
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Image(systemName: "square.grid.2x2")
                     }
+                    .help("Console Menu (Esc)")
                 }
             }
             .padding(.horizontal, 14)
@@ -187,17 +248,22 @@ struct GameplayView: View {
             .background(PixoraTheme.surfaceElevated)
 
             ZStack {
+                if !showPauseOverlay {
+                    MacKeyCaptureView(mapping: coordinator.keyboardMapping) { action, pressed in
+                        handleMacKey(action, pressed: pressed)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
                 MetalViewportView(
                     frameExchange: session.frameExchange,
-                    videoFilter: settings.videoFilter,
-                    aspectMode: settings.aspectMode,
-                    isPaused: session.state == .paused
+                    videoFilter: session.effectiveVideoFilter,
+                    aspectMode: session.effectiveAspectMode,
+                    isPaused: session.state == .paused,
+                    onPointerChanged: (activeGame?.system.supportsTouchScreen == true) ? { ptr in
+                        session.setPointer(ptr)
+                    } : nil
                 )
-
-                MacKeyCaptureView(mapping: coordinator.keyboardMapping) { action, pressed in
-                    handleMacKey(action, pressed: pressed)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -205,7 +271,7 @@ struct GameplayView: View {
     private func handleMacKey(_ action: KeyboardAction, pressed: Bool) {
         switch action {
         case .button(let btn):
-            coordinator.inputAggregator.updateKeyboard(button: btn, pressed: pressed)
+            inputAggregator.updateKeyboard(button: btn, pressed: pressed)
         case .fastForward:
             session.setFastForward(pressed)
         case .rewind:
@@ -216,14 +282,19 @@ struct GameplayView: View {
             if pressed { Task { try? await session.quickLoad() } }
         case .pauseMenu:
             if pressed {
-                session.pause()
-                showPauseMenu = true
+                if showPauseOverlay {
+                    showPauseOverlay = false
+                    session.resume()
+                } else {
+                    session.pause()
+                    showPauseOverlay = true
+                }
             }
         }
     }
     #endif
 
-    // MARK: - iPhone Handheld Console Layout
+    // MARK: - iPhone Authentic Handheld Console Layout
 
     #if os(iOS)
     private var iosGameplayLayout: some View {
@@ -231,29 +302,45 @@ struct GameplayView: View {
             let isLandscape = geo.size.width > geo.size.height
             let system = activeGame?.system ?? .nes
             let effectiveOpacity = controllerManager.hasHardwareController
-                ? min(settings.virtualPadOpacity, 0.18)
+                ? min(settings.virtualPadOpacity, 0.16)
                 : settings.virtualPadOpacity
+
+            let customSkin = coordinator.activeCustomSkin(for: system)
+            let customBGURL = customSkin.flatMap { coordinator.skinManager.backgroundImageURL(for: $0) }
 
             if isLandscape {
                 ZStack {
                     MetalViewportView(
                         frameExchange: session.frameExchange,
-                        videoFilter: settings.videoFilter,
-                        aspectMode: settings.aspectMode,
-                        isPaused: session.state == .paused
+                        videoFilter: session.effectiveVideoFilter,
+                        aspectMode: session.effectiveAspectMode,
+                        isPaused: session.state == .paused,
+                        onPointerChanged: system.supportsTouchScreen ? { ptr in
+                            session.setPointer(ptr)
+                        } : nil
                     )
                     .ignoresSafeArea()
 
                     VirtualHandheldPad(
-                        profile: system.controlProfile,
+                        system: system,
+                        skinTheme: settings.controllerSkinTheme,
+                        customSkin: customSkin,
+                        customBackgroundImageURL: customBGURL,
                         isLandscapeOverlay: true,
                         opacity: effectiveOpacity,
+                        scale: settings.virtualPadScale,
                         hapticsEnabled: settings.hapticsEnabled,
-                        accentColor: PixoraTheme.accent(for: system)
-                    ) { touchState in
-                        coordinator.inputAggregator.updateTouch(touchState)
-                    }
+                        sustainedButtons: inputAggregator.sustainedButtons,
+                        turboButtons: inputAggregator.turboButtons,
+                        onStateChanged: { touchState in
+                            inputAggregator.updateTouch(touchState)
+                        },
+                        onAnalogChanged: { analog in
+                            inputAggregator.updateTouchAnalog(analog)
+                        }
+                    )
                     .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(!system.supportsTouchScreen || !controllerManager.hasHardwareController)
 
                     VStack {
                         HStack {
@@ -269,12 +356,14 @@ struct GameplayView: View {
             } else {
                 // Portrait Authentic Handheld Console Deck
                 VStack(spacing: 0) {
-                    // Screen Bezel
                     VStack(spacing: 6) {
-                        HStack {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(session.state == .running ? PixoraTheme.accentMint : PixoraTheme.accentAmber)
+                                .frame(width: 6, height: 6)
                             Text("PIXORA")
                                 .font(.system(size: 11, weight: .black, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(.white.opacity(0.55))
                             if let game = activeGame {
                                 Text(game.system.shortName)
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -285,28 +374,35 @@ struct GameplayView: View {
                         }
                         .padding(.horizontal, 14)
 
+                        let screenAspect = (system == .nds) ? session.effectiveDSScreenLayout.aspectRatio : system.displayAspectRatio
+                        let maxScreenH: CGFloat = (system == .nds) ? geo.size.height * 0.56 : geo.size.height * 0.44
+
                         MetalViewportView(
                             frameExchange: session.frameExchange,
-                            videoFilter: settings.videoFilter,
-                            aspectMode: settings.aspectMode,
-                            isPaused: session.state == .paused
+                            videoFilter: session.effectiveVideoFilter,
+                            aspectMode: session.effectiveAspectMode,
+                            isPaused: session.state == .paused,
+                            onPointerChanged: system.supportsTouchScreen ? { ptr in
+                                session.setPointer(ptr)
+                            } : nil
                         )
-                        .aspectRatio(CGFloat(system.displayAspectRatio), contentMode: .fit)
+                        .aspectRatio(CGFloat(screenAspect), contentMode: .fit)
+                        .frame(maxHeight: maxScreenH)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10)
-                                .stroke(Color.white.opacity(0.12), lineWidth: 1.5)
+                                .stroke(Color.white.opacity(0.14), lineWidth: 1.5)
                         )
                         .padding(.horizontal, 10)
                     }
                     .padding(.vertical, 10)
                     .background(Color.black)
 
-                    // Quick Handheld Action Bar
-                    HStack(spacing: 10) {
-                        handheldMiniButton(icon: "line.3.horizontal", label: "Menu") {
+                    // Quick Handheld Action Strip
+                    HStack(spacing: 8) {
+                        handheldMiniButton(icon: "square.grid.2x2.fill", label: "Menu") {
                             session.pause()
-                            showPauseMenu = true
+                            showPauseOverlay = true
                         }
                         handheldMiniButton(icon: "square.and.arrow.down", label: "Save") {
                             coordinator.haptics.triggerActionConfirm()
@@ -323,30 +419,40 @@ struct GameplayView: View {
                         ) {
                             session.toggleFastForward()
                         }
-                        handheldMiniButton(
-                            icon: "backward.fill",
-                            label: "Rewind",
-                            active: session.isRewinding
-                        ) {
-                            session.setRewinding(!session.isRewinding)
+                        if settings.rewindEnabled {
+                            handheldMiniButton(
+                                icon: "backward.fill",
+                                label: "Rewind",
+                                active: session.isRewinding
+                            ) {
+                                session.setRewinding(!session.isRewinding)
+                            }
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
                     .background(PixoraTheme.surfaceElevated)
 
-                    // Multi-Touch Handheld Controls Deck
+                    // Authentic Per-Console Multi-Touch Handheld Deck
                     VirtualHandheldPad(
-                        profile: system.controlProfile,
+                        system: system,
+                        skinTheme: settings.controllerSkinTheme,
+                        customSkin: customSkin,
+                        customBackgroundImageURL: customBGURL,
                         isLandscapeOverlay: false,
                         opacity: effectiveOpacity,
+                        scale: settings.virtualPadScale,
                         hapticsEnabled: settings.hapticsEnabled,
-                        accentColor: PixoraTheme.accent(for: system)
-                    ) { touchState in
-                        coordinator.inputAggregator.updateTouch(touchState)
-                    }
+                        sustainedButtons: inputAggregator.sustainedButtons,
+                        turboButtons: inputAggregator.turboButtons,
+                        onStateChanged: { touchState in
+                            inputAggregator.updateTouch(touchState)
+                        },
+                        onAnalogChanged: { analog in
+                            inputAggregator.updateTouchAnalog(analog)
+                        }
+                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(PixoraTheme.canvasBackground)
                 }
             }
         }
@@ -354,7 +460,7 @@ struct GameplayView: View {
     }
 
     private var quickActionPillBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Button {
                 session.toggleFastForward()
             } label: {
@@ -368,9 +474,9 @@ struct GameplayView: View {
             }
             Button {
                 session.pause()
-                showPauseMenu = true
+                showPauseOverlay = true
             } label: {
-                Image(systemName: "pause.circle.fill")
+                Image(systemName: "square.grid.2x2.fill")
             }
         }
         .font(.subheadline)
@@ -418,89 +524,337 @@ struct GameplayView: View {
     }
 }
 
-// MARK: - In-Game Pause Menu Sheet
+// MARK: - Translucent Handheld Console Pause Grid Overlay
 
-private struct PauseMenuSheet: View {
-    @EnvironmentObject private var settings: AppSettings
-    @EnvironmentObject private var session: EmulationSession
-
+private struct HandheldPauseOverlay: View {
+    let game: GameEntry?
     let onResume: () -> Void
     let onOpenSaves: () -> Void
+    let onOpenCheats: () -> Void
+    let onScreenshot: () -> Void
     let onExit: () -> Void
 
+    @EnvironmentObject private var coordinator: AppCoordinator
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var session: EmulationSession
+    @EnvironmentObject private var inputAggregator: InputAggregator
+
+    @State private var expandedPanel: ExpandedPanel? = nil
+    @State private var recentStates: [SaveStateRecord] = []
+
+    private enum ExpandedPanel {
+        case display
+        case holdTurbo
+    }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Session") {
-                    Button { onResume() } label: {
-                        Label("Resume Game", systemImage: "play.fill")
-                            .foregroundStyle(PixoraTheme.accentMint)
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
+                .onTapGesture { onResume() }
+
+            ScrollView {
+                VStack(spacing: 16) {
+                    // Header
+                    VStack(spacing: 4) {
+                        Text(game?.title ?? "Paused")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if let coreName = session.activeCoreName {
+                            Text("\(game?.system.shortName ?? "") • \(coreName)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    Button {
-                        Task {
-                            _ = try? await session.quickSave()
+                    .padding(.top, 10)
+
+                    // Live Save State Thumbnail Quick-Strip (1-tap resume or save new slot)
+                    if let activeGame = game, !recentStates.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("RECENT SAVE STATES (TAP TO LOAD)")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(recentStates.prefix(5)) { rec in
+                                        Button {
+                                            Task {
+                                                try? await session.loadState(rec)
+                                                onResume()
+                                            }
+                                        } label: {
+                                            VStack(spacing: 4) {
+                                                let thumbURL = coordinator.paths.saveStateDirectory(for: activeGame.id)
+                                                    .appendingPathComponent(rec.thumbnailFileName ?? "")
+                                                if rec.thumbnailFileName != nil, let data = try? Data(contentsOf: thumbURL) {
+                                                    PlatformDataImage(data: data)
+                                                        .scaledToFill()
+                                                        .frame(width: 84, height: 56)
+                                                        .clipped()
+                                                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                                                } else {
+                                                    RoundedRectangle(cornerRadius: 7)
+                                                        .fill(Color.black.opacity(0.6))
+                                                        .frame(width: 84, height: 56)
+                                                        .overlay(Image(systemName: "camera").font(.caption).foregroundStyle(.secondary))
+                                                }
+                                                Text(rec.label)
+                                                    .font(.system(size: 9, weight: .semibold))
+                                                    .foregroundStyle(.white)
+                                                    .lineLimit(1)
+                                            }
+                                            .frame(width: 88)
+                                            .padding(4)
+                                            .background(PixoraTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 10))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Action Tile Grid
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
+                        spacing: 10
+                    ) {
+                        pauseTile("Resume", icon: "play.fill", tint: PixoraTheme.accentMint, filled: true) {
                             onResume()
                         }
-                    } label: {
-                        Label("Quick Save", systemImage: "square.and.arrow.down")
+                        pauseTile("Quick Save", icon: "square.and.arrow.down", tint: PixoraTheme.accentAmber) {
+                            Task {
+                                _ = try? await session.quickSave()
+                                onResume()
+                            }
+                        }
+                        pauseTile("Quick Load", icon: "arrow.counterclockwise", tint: PixoraTheme.accentAmber) {
+                            Task {
+                                try? await session.quickLoad()
+                                onResume()
+                            }
+                        }
+                        pauseTile("Save States", icon: "opticaldiscdrive.fill", tint: .white) {
+                            onOpenSaves()
+                        }
+                        pauseTile(
+                            session.isFastForwarding ? "Speed \(settings.fastForwardMultiplier)x" : "Fast-Forward",
+                            icon: "forward.fill",
+                            tint: session.isFastForwarding ? PixoraTheme.accentAmber : .white,
+                            filled: session.isFastForwarding
+                        ) {
+                            session.toggleFastForward()
+                        }
+                        pauseTile("Cheats", icon: "wand.and.stars", tint: .white) {
+                            onOpenCheats()
+                        }
+                        pauseTile(
+                            "Hold / Turbo",
+                            icon: "bolt.circle.fill",
+                            tint: (!inputAggregator.sustainedButtons.isEmpty || !inputAggregator.turboButtons.isEmpty)
+                                ? PixoraTheme.accentAmber : .white,
+                            filled: expandedPanel == .holdTurbo
+                        ) {
+                            expandedPanel = (expandedPanel == .holdTurbo) ? nil : .holdTurbo
+                        }
+                        pauseTile(
+                            "Display",
+                            icon: "sparkles.tv.fill",
+                            tint: .white,
+                            filled: expandedPanel == .display
+                        ) {
+                            expandedPanel = (expandedPanel == .display) ? nil : .display
+                        }
+                        pauseTile("Screenshot", icon: "camera.fill", tint: .white) {
+                            onScreenshot()
+                        }
                     }
-                    Button {
-                        Task {
-                            try? await session.quickLoad()
+
+                    // Expandable Hold-Lock & Turbo Auto-Fire Subpanel
+                    if expandedPanel == .holdTurbo {
+                        holdTurboPanel
+                    }
+
+                    // Expandable Display & Audio Subpanel
+                    if expandedPanel == .display {
+                        displayAudioPanel
+                    }
+
+                    // Bottom Console Controls
+                    if session.discs.count > 1 {
+                        Picker("Disc", selection: Binding(get: { session.discs.index }, set: { session.selectDisc($0) })) {
+                            ForEach(0..<session.discs.count, id: \.self) { index in
+                                Text("Disc \(index + 1)").tag(index)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                    HStack(spacing: 12) {
+                        Button {
+                            session.reset()
                             onResume()
+                        } label: {
+                            Label("Reset", systemImage: "arrow.clockwise")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(PixoraTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(.white)
                         }
-                    } label: {
-                        Label("Quick Load", systemImage: "arrow.counterclockwise")
-                    }
-                    Button { onOpenSaves() } label: {
-                        Label("Save States & Battery RAM...", systemImage: "opticaldiscdrive")
+                        .buttonStyle(.plain)
+
+                        Button {
+                            onExit()
+                        } label: {
+                            Label(settings.autoSaveOnExit ? "Save & Quit" : "Quit", systemImage: "rectangle.portrait.and.arrow.right")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(Color.red.opacity(0.82), in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-
-                Section("Display & Audio") {
-                    Picker("Video Filter", selection: $settings.videoFilter) {
-                        ForEach(VideoFilter.allCases) { f in
-                            Text(f.displayName).tag(f)
-                        }
-                    }
-                    Picker("Aspect Ratio", selection: $settings.aspectMode) {
-                        ForEach(AspectMode.allCases) { m in
-                            Text(m.displayName).tag(m)
-                        }
-                    }
-                    Toggle("Mute Audio", isOn: $settings.isMuted)
-                    HStack {
-                        Text("Volume")
-                        Slider(value: $settings.audioVolume, in: 0...1)
-                    }
-                    Toggle("Performance HUD", isOn: $settings.showPerformanceHUD)
-                }
-
-                Section("Console") {
-                    Button {
-                        session.reset()
-                        onResume()
-                    } label: {
-                        Label("Reset Console", systemImage: "arrow.clockwise")
-                    }
-
-                    Button(role: .destructive) {
-                        onExit()
-                    } label: {
-                        Label(
-                            settings.autoSaveOnExit ? "Auto-Save & Return to Library" : "Exit to Library",
-                            systemImage: "rectangle.portrait.and.arrow.right"
-                        )
-                    }
+                .padding(20)
+                .frame(maxWidth: 440)
+                .background(PixoraTheme.surfaceElevated.opacity(0.92), in: RoundedRectangle(cornerRadius: 22))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
+                .padding(20)
+            }
+            .task {
+                if let g = game {
+                    recentStates = await coordinator.saveManager.listSaveStates(for: g.id)
                 }
             }
-            .navigationTitle(session.activeGame?.title ?? "Paused")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
         }
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 460)
-        #endif
+    }
+
+    private func pauseTile(
+        _ title: String,
+        icon: String,
+        tint: Color,
+        filled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.title3.weight(.semibold))
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(filled ? tint : PixoraTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 14))
+            .foregroundStyle(filled ? Color.black : tint)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var holdTurboPanel: some View {
+        let buttons: [RetroButton] = [.a, .b, .x, .y, .l, .r]
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("HOLD-LOCK (SUSTAIN)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(PixoraTheme.accentAmber)
+                Spacer()
+                if !inputAggregator.sustainedButtons.isEmpty {
+                    Button("Clear") { inputAggregator.clearSustained() }
+                        .font(.caption2)
+                }
+            }
+            HStack(spacing: 8) {
+                ForEach(buttons, id: \.rawValue) { btn in
+                    let on = inputAggregator.isSustained(btn)
+                    Button(btn.displayLabel) {
+                        inputAggregator.toggleSustained(btn)
+                    }
+                    .font(.caption.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(on ? PixoraTheme.accentAmber : PixoraTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(on ? Color.black : Color.white)
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack {
+                Text("TURBO AUTO-FIRE (15Hz)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(PixoraTheme.accentMint)
+                Spacer()
+                if !inputAggregator.turboButtons.isEmpty {
+                    Button("Clear") { inputAggregator.clearTurbo() }
+                        .font(.caption2)
+                }
+            }
+            HStack(spacing: 8) {
+                ForEach(buttons, id: \.rawValue) { btn in
+                    let on = inputAggregator.isTurbo(btn)
+                    Button(btn.displayLabel) {
+                        inputAggregator.toggleTurbo(btn)
+                    }
+                    .font(.caption.weight(.bold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(on ? PixoraTheme.accentMint : PixoraTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 8))
+                    .foregroundStyle(on ? Color.black : Color.white)
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var displayAudioPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Filter", selection: $settings.videoFilter) {
+                ForEach(VideoFilter.allCases) { f in Text(f.displayName).tag(f) }
+            }
+            .pickerStyle(.segmented)
+
+            Picker("Aspect", selection: $settings.aspectMode) {
+                ForEach(AspectMode.allCases) { m in Text(m.displayName).tag(m) }
+            }
+            .pickerStyle(.segmented)
+
+            if game?.system == .gb {
+                Picker("DMG Palette", selection: $settings.dmgPalette) {
+                    ForEach(DMGPalette.allCases) { p in Text(p.displayName).tag(p) }
+                }
+            }
+
+            if game?.system == .nds {
+                Picker("DS Layout", selection: $settings.dsScreenLayout) {
+                    ForEach(DSScreenLayout.allCases) { l in Text(l.displayName).tag(l) }
+                }
+            }
+
+            HStack {
+                Button {
+                    settings.isMuted.toggle()
+                } label: {
+                    Image(systemName: settings.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .frame(width: 28)
+                }
+                .buttonStyle(.plain)
+                Slider(value: $settings.audioVolume, in: 0...1)
+                    .tint(PixoraTheme.accentAmber)
+            }
+
+            Toggle("Performance HUD", isOn: $settings.showPerformanceHUD)
+                .font(.caption)
+        }
+        .padding(12)
+        .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 14))
     }
 }

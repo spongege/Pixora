@@ -86,9 +86,9 @@ public actor SaveManager {
         let url = paths.batterySaveURL(for: game)
         let fm = FileManager.default
         if fm.fileExists(atPath: url.path) {
-            let backupURL = url.appendingPathExtension("bak")
-            try? fm.removeItem(at: backupURL)
-            try? fm.copyItem(at: url, to: backupURL)
+            let previous = try Data(contentsOf: url)
+            guard previous != data else { return }
+            try previous.write(to: url.appendingPathExtension("bak"), options: .atomic)
         }
         try data.write(to: url, options: .atomic)
     }
@@ -116,11 +116,31 @@ public actor SaveManager {
               let records = try? decoder.decode([SaveStateRecord].self, from: data) else {
             return []
         }
-        return records.sorted { $0.updatedAt > $1.updatedAt }
+        // Legacy indexes store whole-second dates. Preserve insertion order on ties.
+        return records.enumerated().sorted { lhs, rhs in
+            if lhs.element.updatedAt == rhs.element.updatedAt { return lhs.offset < rhs.offset }
+            return lhs.element.updatedAt > rhs.element.updatedAt
+        }.map(\.element)
     }
 
     public func latestSaveState(for gameID: UUID) -> SaveStateRecord? {
         listSaveStates(for: gameID).first
+    }
+
+    public func recentCheckpoints(for games: [GameEntry], limit: Int) -> [(game: GameEntry, state: SaveStateRecord)] {
+        let folders = (try? FileManager.default.contentsOfDirectory(atPath: paths.saveStatesDirectory.path)) ?? []
+        let gamesByID = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let checkpoints = folders.compactMap { folder -> (game: GameEntry, state: SaveStateRecord)? in
+            guard let id = UUID(uuidString: folder), let game = gamesByID[id],
+                  let newest = listSaveStates(for: game.id).first(where: {
+                FileManager.default.fileExists(atPath: stateFileURL(for: $0).path)
+            }) else { return nil }
+            return (game, newest)
+        }
+        return Array(checkpoints.sorted {
+            if $0.state.updatedAt == $1.state.updatedAt { return $0.game.id.uuidString < $1.game.id.uuidString }
+            return $0.state.updatedAt > $1.state.updatedAt
+        }.prefix(max(0, limit)))
     }
 
     public func thumbnailURL(for record: SaveStateRecord) -> URL? {
@@ -150,16 +170,40 @@ public actor SaveManager {
         var records = listSaveStates(for: game.id)
         let now = Date()
 
-        // Reuse existing record ID if overwriting the same slot (AutoSave, QuickSave, or numbered slot)
-        let existingIndex = records.firstIndex(where: { $0.slot == slot })
-        if let idx = existingIndex, records[idx].isLocked {
-            throw SaveManagerError.stateIsLocked
+        var retired: [SaveStateRecord] = []
+        let existing: SaveStateRecord?
+        if slot == SaveStateRecord.autoSaveSlot {
+            // Publish the new generation before reclaiming the older files. A locked
+            // checkpoint becomes a manual save and remains independently loadable.
+            existing = nil
+            var nextManualSlot = (records.map(\.slot).max() ?? 0) + 1
+            nextManualSlot = max(1, nextManualSlot)
+            for index in records.indices where records[index].isAutoSave {
+                if records[index].isLocked {
+                    records[index].slot = nextManualSlot
+                    nextManualSlot += 1
+                } else if records[index].slot == SaveStateRecord.autoSaveSlot {
+                    records[index].slot = SaveStateRecord.previousAutoSaveSlot
+                    records[index].label = "Previous Auto Save"
+                } else {
+                    retired.append(records[index])
+                }
+            }
+            let retiredIDs = Set(retired.map(\.id))
+            records.removeAll { retiredIDs.contains($0.id) }
+        } else {
+            existing = records.first { $0.slot == slot }
+            if let existing {
+                guard !existing.isLocked else { throw SaveManagerError.stateIsLocked }
+                retired.append(existing)
+                records.removeAll { $0.id == existing.id }
+            }
         }
-        let recordID = existingIndex.map { records[$0].id } ?? UUID()
-        let createdAt = existingIndex.map { records[$0].createdAt } ?? now
-        let resolvedLabel = label ?? existingIndex.map { records[$0].label } ?? defaultLabel(for: slot)
-
-        let stateFileName = "\(recordID.uuidString).pxstate"
+        let recordID = existing?.id ?? UUID()
+        let createdAt = existing?.createdAt ?? now
+        let resolvedLabel = label ?? existing?.label ?? defaultLabel(for: slot)
+        let generation = UUID().uuidString
+        let stateFileName = "\(generation).pxstate"
         let envelopeData = try packEnvelope(
             rawState: rawState,
             systemID: game.system.rawValue,
@@ -170,11 +214,16 @@ public actor SaveManager {
         let stateURL = dir.appendingPathComponent(stateFileName)
         try envelopeData.write(to: stateURL, options: .atomic)
 
-        var thumbName: String? = existingIndex.flatMap { records[$0].thumbnailFileName }
-        if let png = thumbnailPNG, !png.isEmpty {
-            let name = "\(recordID.uuidString).png"
-            try png.write(to: dir.appendingPathComponent(name), options: .atomic)
-            thumbName = name
+        let thumbName = thumbnailPNG.flatMap { $0.isEmpty ? nil : "\(generation).png" }
+        var published = false
+        defer {
+            if !published {
+                try? FileManager.default.removeItem(at: stateURL)
+                if let thumbName { try? FileManager.default.removeItem(at: dir.appendingPathComponent(thumbName)) }
+            }
+        }
+        if let thumbName, let thumbnailPNG {
+            try thumbnailPNG.write(to: dir.appendingPathComponent(thumbName), options: .atomic)
         }
 
         let record = SaveStateRecord(
@@ -190,12 +239,13 @@ public actor SaveManager {
             sizeBytes: Int64(envelopeData.count)
         )
 
-        if let idx = existingIndex {
-            records[idx] = record
-        } else {
-            records.append(record)
-        }
+        records.insert(record, at: 0)
         try persistStateIndex(records, for: game.id)
+        published = true
+        for old in retired {
+            try? FileManager.default.removeItem(at: stateFileURL(for: old))
+            if let thumb = thumbnailURL(for: old) { try? FileManager.default.removeItem(at: thumb) }
+        }
         return record
     }
 
@@ -260,6 +310,37 @@ public actor SaveManager {
         return slot
     }
 
+    /// Exports the raw `.pxstate` envelope bytes for backup or Mac <-> iPhone sharing.
+    public func exportStateEnvelope(_ record: SaveStateRecord) throws -> Data {
+        let url = stateFileURL(for: record)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw SaveManagerError.stateFileMissing
+        }
+        return try Data(contentsOf: url)
+    }
+
+    /// Imports an external `.pxstate` envelope file, verifying ROM SHA-256 integrity before indexing.
+    @discardableResult
+    public func importStateEnvelope(from sourceURL: URL, for game: GameEntry) throws -> SaveStateRecord {
+        let scoped = sourceURL.startAccessingSecurityScopedResource()
+        defer { if scoped { sourceURL.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: sourceURL)
+        let (meta, rawPayload) = try unpackEnvelope(data)
+        guard meta.romSHA256 == game.sha256 else {
+            throw SaveManagerError.incompatibleROM
+        }
+        let slot = nextAvailableManualSlot(for: game.id)
+        let label = "Imported Slot \(slot)"
+        return try saveState(
+            game: game,
+            slot: slot,
+            label: label,
+            coreID: meta.coreID,
+            rawState: rawPayload,
+            thumbnailPNG: nil
+        )
+    }
+
     // MARK: - Envelope Packing / Unpacking
 
     private func packEnvelope(
@@ -314,12 +395,16 @@ public actor SaveManager {
         let meta = try decoder.decode(SaveStateEnvelopeMeta.self, from: metaData)
         let payloadSlice = Data(bytes[(16 + metaLen)...])
 
+        guard meta.uncompressedSize > 0, meta.uncompressedSize <= 256 * 1024 * 1024 else {
+            throw SaveManagerError.invalidStateEnvelope
+        }
         if (flags & Self.flagCompressed) != 0 {
             guard let decompressed = decompressZlib(payloadSlice, expectedSize: meta.uncompressedSize) else {
                 throw SaveManagerError.decompressionFailed
             }
             return (meta, decompressed)
         } else {
+            guard payloadSlice.count == meta.uncompressedSize else { throw SaveManagerError.invalidStateEnvelope }
             return (meta, payloadSlice)
         }
     }

@@ -5,6 +5,7 @@ import CryptoKit
 public struct ParsedROMMetadata: Sendable, Equatable {
     public let system: ConsoleSystem
     public let sha256: String
+    public let crc32: String
     public let cleanTitle: String
     public let internalHeaderTitle: String?
     public let hasBatteryRAM: Bool
@@ -13,6 +14,7 @@ public struct ParsedROMMetadata: Sendable, Equatable {
     public init(
         system: ConsoleSystem,
         sha256: String,
+        crc32: String,
         cleanTitle: String,
         internalHeaderTitle: String?,
         hasBatteryRAM: Bool,
@@ -20,6 +22,7 @@ public struct ParsedROMMetadata: Sendable, Equatable {
     ) {
         self.system = system
         self.sha256 = sha256
+        self.crc32 = crc32
         self.cleanTitle = cleanTitle
         self.internalHeaderTitle = internalHeaderTitle
         self.hasBatteryRAM = hasBatteryRAM
@@ -44,11 +47,32 @@ public enum ROMParserError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Inspects ROM binaries to detect console system, battery-RAM support, mapper details, and SHA-256.
+/// Inspects ROM binaries to detect console system, battery-RAM support, mapper details, SHA-256, and CRC32.
 public enum ROMHeaderParser {
+    private static let crc32Table: [UInt32] = {
+        (0..<256).map { i -> UInt32 in
+            var c = UInt32(i)
+            for _ in 0..<8 {
+                c = (c & 1 != 0) ? (0xEDB88320 ^ (c >> 1)) : (c >> 1)
+            }
+            return c
+        }
+    }()
+
     public static func sha256Hex(of data: Data) -> String {
         let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func crc32Hex(of data: Data) -> String {
+        var crc: UInt32 = 0xFFFFFFFF
+        data.withUnsafeBytes { raw in
+            for byte in raw {
+                let idx = Int((crc ^ UInt32(byte)) & 0xFF)
+                crc = crc32Table[idx] ^ (crc >> 8)
+            }
+        }
+        return String(format: "%08X", crc ^ 0xFFFFFFFF)
     }
 
     public static func parse(data: Data, fileName: String) throws -> ParsedROMMetadata {
@@ -60,32 +84,59 @@ public enum ROMHeaderParser {
         }
 
         let hash = sha256Hex(of: data)
+        let crc = crc32Hex(of: data)
         let cleanTitle = sanitizeDisplayTitle(from: fileName)
 
         switch system {
         case .nes:
-            return try parseNES(data: data, hash: hash, cleanTitle: cleanTitle)
+            return try parseNES(data: data, ext: ext, hash: hash, crc: crc, cleanTitle: cleanTitle)
         case .gb, .gbc:
-            return parseGameBoy(data: data, detectedSystem: system, hash: hash, cleanTitle: cleanTitle)
+            return parseGameBoy(data: data, detectedSystem: system, hash: hash, crc: crc, cleanTitle: cleanTitle)
         case .gba:
-            return parseGBA(data: data, hash: hash, cleanTitle: cleanTitle)
+            return parseGBA(data: data, hash: hash, crc: crc, cleanTitle: cleanTitle)
         case .snes:
-            return parseSNES(data: data, hash: hash, cleanTitle: cleanTitle)
+            return parseSNES(data: data, hash: hash, crc: crc, cleanTitle: cleanTitle)
+        case .n64:
+            return parseN64(data: data, hash: hash, crc: crc, cleanTitle: cleanTitle)
+        case .nds:
+            return parseNDS(data: data, hash: hash, crc: crc, cleanTitle: cleanTitle)
         case .genesis:
-            return parseGenesis(data: data, hash: hash, cleanTitle: cleanTitle)
+            return parseGenesis(data: data, hash: hash, crc: crc, cleanTitle: cleanTitle)
+        case .ps1:
+            return ParsedROMMetadata(
+                system: .ps1, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+                internalHeaderTitle: nil, hasBatteryRAM: true, mapperInfo: "PlayStation Disc"
+            )
+        case .sms:
+            return ParsedROMMetadata(
+                system: .sms, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+                internalHeaderTitle: nil, hasBatteryRAM: true, mapperInfo: "Master System"
+            )
+        case .gg:
+            return ParsedROMMetadata(
+                system: .gg, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+                internalHeaderTitle: nil, hasBatteryRAM: true, mapperInfo: "Game Gear"
+            )
+        case .pce:
+            return ParsedROMMetadata(
+                system: .pce, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+                internalHeaderTitle: nil, hasBatteryRAM: true, mapperInfo: "PC Engine HuCard"
+            )
         case .chip8:
             return ParsedROMMetadata(
-                system: .chip8,
-                sha256: hash,
-                cleanTitle: cleanTitle,
-                internalHeaderTitle: nil,
-                hasBatteryRAM: false,
-                mapperInfo: "CHIP-8"
+                system: .chip8, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+                internalHeaderTitle: nil, hasBatteryRAM: false, mapperInfo: "CHIP-8"
             )
         }
     }
 
-    private static func parseNES(data: Data, hash: String, cleanTitle: String) throws -> ParsedROMMetadata {
+    private static func parseNES(data: Data, ext: String, hash: String, crc: String, cleanTitle: String) throws -> ParsedROMMetadata {
+        if ext == "fds" {
+            return ParsedROMMetadata(
+                system: .nes, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+                internalHeaderTitle: nil, hasBatteryRAM: true, mapperInfo: "Famicom Disk System"
+            )
+        }
         guard data.count >= 16,
               data[0] == 0x4E, data[1] == 0x45, data[2] == 0x53, data[3] == 0x1A else {
             throw ROMParserError.corruptedHeader("Missing iNES magic header (NES\\x1A)")
@@ -99,12 +150,8 @@ public enum ROMHeaderParser {
         let mapperDesc = "Mapper \(mapper) • PRG \(prgBanks * 16)KB • CHR \(chrBanks * 8)KB"
 
         return ParsedROMMetadata(
-            system: .nes,
-            sha256: hash,
-            cleanTitle: cleanTitle,
-            internalHeaderTitle: nil,
-            hasBatteryRAM: hasBattery,
-            mapperInfo: mapperDesc
+            system: .nes, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+            internalHeaderTitle: nil, hasBatteryRAM: hasBattery, mapperInfo: mapperDesc
         )
     }
 
@@ -112,6 +159,7 @@ public enum ROMHeaderParser {
         data: Data,
         detectedSystem: ConsoleSystem,
         hash: String,
+        crc: String,
         cleanTitle: String
     ) -> ParsedROMMetadata {
         var headerTitle: String? = nil
@@ -150,16 +198,12 @@ public enum ROMHeaderParser {
         }
 
         return ParsedROMMetadata(
-            system: resolvedSystem,
-            sha256: hash,
-            cleanTitle: cleanTitle,
-            internalHeaderTitle: headerTitle,
-            hasBatteryRAM: hasBattery,
-            mapperInfo: mapperInfo
+            system: resolvedSystem, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+            internalHeaderTitle: headerTitle, hasBatteryRAM: hasBattery, mapperInfo: mapperInfo
         )
     }
 
-    private static func parseGBA(data: Data, hash: String, cleanTitle: String) -> ParsedROMMetadata {
+    private static func parseGBA(data: Data, hash: String, crc: String, cleanTitle: String) -> ParsedROMMetadata {
         var headerTitle: String? = nil
         var code: String? = nil
         if data.count >= 0xB0 {
@@ -168,16 +212,13 @@ public enum ROMHeaderParser {
             code = String(bytes: data[0xAC..<0xB0], encoding: .ascii)
         }
         return ParsedROMMetadata(
-            system: .gba,
-            sha256: hash,
-            cleanTitle: cleanTitle,
-            internalHeaderTitle: headerTitle,
-            hasBatteryRAM: true,
+            system: .gba, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+            internalHeaderTitle: headerTitle, hasBatteryRAM: true,
             mapperInfo: code.map { "GBA • \($0)" } ?? "GBA"
         )
     }
 
-    private static func parseSNES(data: Data, hash: String, cleanTitle: String) -> ParsedROMMetadata {
+    private static func parseSNES(data: Data, hash: String, crc: String, cleanTitle: String) -> ParsedROMMetadata {
         let headerOffset = (data.count % 1024 == 512) ? 512 : 0
         var headerTitle: String? = nil
         for base in [0x7FC0, 0xFFC0] {
@@ -193,16 +234,63 @@ public enum ROMHeaderParser {
             }
         }
         return ParsedROMMetadata(
-            system: .snes,
-            sha256: hash,
-            cleanTitle: cleanTitle,
-            internalHeaderTitle: headerTitle,
-            hasBatteryRAM: true,
-            mapperInfo: "SNES"
+            system: .snes, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+            internalHeaderTitle: headerTitle, hasBatteryRAM: true, mapperInfo: "SNES"
         )
     }
 
-    private static func parseGenesis(data: Data, hash: String, cleanTitle: String) -> ParsedROMMetadata {
+    private static func parseN64(data: Data, hash: String, crc: String, cleanTitle: String) -> ParsedROMMetadata {
+        var headerTitle: String? = nil
+        var formatDesc = "N64"
+        if data.count >= 0x40 {
+            var header = [UInt8](data[0..<0x40])
+            if header[0] == 0x37 && header[1] == 0x80 {
+                formatDesc = "N64 (Byte-Swapped .v64)"
+                var i = 0
+                while i + 1 < header.count {
+                    header.swapAt(i, i + 1)
+                    i += 2
+                }
+            } else if header[0] == 0x40 && header[1] == 0x12 {
+                formatDesc = "N64 (Little-Endian .n64)"
+                var i = 0
+                while i + 3 < header.count {
+                    header.swapAt(i, i + 3)
+                    header.swapAt(i + 1, i + 2)
+                    i += 4
+                }
+            } else if header[0] == 0x80 && header[1] == 0x37 {
+                formatDesc = "N64 (Big-Endian .z64)"
+            }
+            let titleSlice = header[0x20..<0x34].prefix(while: { $0 != 0 })
+            let candidate = String(bytes: titleSlice, encoding: .ascii)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let candidate, !candidate.isEmpty {
+                headerTitle = candidate
+            }
+        }
+        return ParsedROMMetadata(
+            system: .n64, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+            internalHeaderTitle: headerTitle, hasBatteryRAM: true, mapperInfo: formatDesc
+        )
+    }
+
+    private static func parseNDS(data: Data, hash: String, crc: String, cleanTitle: String) -> ParsedROMMetadata {
+        var headerTitle: String? = nil
+        var code: String? = nil
+        if data.count >= 0x10 {
+            let titleBytes = data[0x00..<0x0C].prefix(while: { $0 != 0 })
+            let candidate = String(bytes: titleBytes, encoding: .ascii)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let candidate, !candidate.isEmpty { headerTitle = candidate }
+            code = String(bytes: data[0x0C..<0x10], encoding: .ascii)
+        }
+        return ParsedROMMetadata(
+            system: .nds, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+            internalHeaderTitle: headerTitle, hasBatteryRAM: true,
+            mapperInfo: code.map { "Nintendo DS • \($0)" } ?? "Nintendo DS"
+        )
+    }
+
+    private static func parseGenesis(data: Data, hash: String, crc: String, cleanTitle: String) -> ParsedROMMetadata {
         var headerTitle: String? = nil
         if data.count >= 0x180 {
             let bytes = data[0x150..<0x180]
@@ -213,19 +301,14 @@ public enum ROMHeaderParser {
             }
         }
         return ParsedROMMetadata(
-            system: .genesis,
-            sha256: hash,
-            cleanTitle: cleanTitle,
-            internalHeaderTitle: headerTitle,
-            hasBatteryRAM: true,
-            mapperInfo: "Mega Drive"
+            system: .genesis, sha256: hash, crc32: crc, cleanTitle: cleanTitle,
+            internalHeaderTitle: headerTitle, hasBatteryRAM: true, mapperInfo: "Mega Drive"
         )
     }
 
     /// Cleans common ROM archive filename conventions like "Game Title (USA) [!].nes" -> "Game Title".
     public static func sanitizeDisplayTitle(from fileName: String) -> String {
         var name = (fileName as NSString).deletingPathExtension
-        // Strip bracketed and parenthesized region/revision tags
         let pattern = #"(\s*[\(\[][^\)\]]*[\)\]])+"#
         if let regex = try? NSRegularExpression(pattern: pattern) {
             let range = NSRange(name.startIndex..., in: name)

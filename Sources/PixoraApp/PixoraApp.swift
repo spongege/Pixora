@@ -1,11 +1,17 @@
 import SwiftUI
 import PixoraCore
 import PixoraEmulation
+#if os(macOS)
+import AppKit
+#endif
 
 @main
 struct PixoraApp: App {
     @StateObject private var coordinator = AppCoordinator()
     @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(PixoraApplicationDelegate.self) private var applicationDelegate
+    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -14,21 +20,27 @@ struct PixoraApp: App {
                 .environmentObject(coordinator.settings)
                 .environmentObject(coordinator.session)
                 .environmentObject(coordinator.controllerManager)
+                .environmentObject(coordinator.inputAggregator)
                 .preferredColorScheme(.dark)
+                #if os(macOS)
+                .onAppear { applicationDelegate.coordinator = coordinator }
+                #endif
                 .task {
                     await coordinator.bootstrap()
                 }
                 .onOpenURL { url in
-                    Task { await coordinator.importURLs([url]) }
+                    Task { await coordinator.handleOpenURL(url) }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .background {
                         Task { await coordinator.session.handleAppBackgrounded() }
+                    } else if newPhase == .active {
+                        Task { await coordinator.scanInboxSilently() }
                     }
                 }
         }
         #if os(macOS)
-        .defaultSize(width: 1120, height: 740)
+        .defaultSize(width: 1140, height: 760)
         .commands {
             PixoraMacCommands(coordinator: coordinator)
         }
@@ -56,6 +68,7 @@ struct RootContentView: View {
                         .environmentObject(coordinator.settings)
                         .environmentObject(coordinator.session)
                         .environmentObject(coordinator.controllerManager)
+                        .environmentObject(coordinator.inputAggregator)
                 }
             #endif
         }
@@ -74,6 +87,25 @@ struct RootContentView: View {
 }
 
 #if os(macOS)
+@MainActor
+final class PixoraApplicationDelegate: NSObject, NSApplicationDelegate {
+    weak var coordinator: AppCoordinator?
+    private var finishing = false
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let coordinator, coordinator.hasGameplayToFinish else { return .terminateNow }
+        guard !finishing else { return .terminateLater }
+        finishing = true
+        Task {
+            await coordinator.finishBeforeQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
 struct PixoraMacCommands: Commands {
     @ObservedObject var coordinator: AppCoordinator
 
@@ -103,6 +135,12 @@ struct PixoraMacCommands: Commands {
                 Task { try? await coordinator.session.quickLoad() }
             }
             .keyboardShortcut("l", modifiers: .command)
+            .disabled(!coordinator.isGameplayPresented)
+
+            Button("Capture Screenshot") {
+                _ = coordinator.session.saveScreenshotToDisk()
+            }
+            .keyboardShortcut("3", modifiers: [.command, .shift])
             .disabled(!coordinator.isGameplayPresented)
 
             Divider()

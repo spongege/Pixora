@@ -4,6 +4,33 @@ import XCTest
 import PixoraCCores
 
 final class EmulationCoreTests: XCTestCase {
+    @MainActor
+    func testResumingCorruptCheckpointDoesNotStartOrReplaceIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = PixoraPaths(rootURL: root)
+        let store = LibraryStore(paths: paths)
+        let importer = ROMImporter(paths: paths, store: store)
+        let saves = SaveManager(paths: paths)
+        let game = try await importer.importData(Data([0x60, 1, 0x12, 0]), fileName: "Demo.ch8").entry
+        let session = EmulationSession(paths: paths, store: store, saveManager: saves, cheatStore: CheatStore(paths: paths),
+                                       registry: CoreRegistry(paths: paths), settings: AppSettings(defaults: UserDefaults(suiteName: UUID().uuidString)!))
+        try await session.loadAndStart(game: game)
+        await session.stop(autoSave: true)
+        let records = await saves.listSaveStates(for: game.id)
+        let state = try XCTUnwrap(records.first)
+        let file = await saves.stateFileURL(for: state)
+        try Data([0]).write(to: file)
+        do {
+            try await session.loadAndStart(game: game, resumeRecord: state)
+            XCTFail("Explicit restore must report a damaged state")
+        } catch {
+            XCTAssertFalse(session.state.isActive)
+            XCTAssertNil(session.activeGame)
+        }
+        XCTAssertEqual(try Data(contentsOf: file), Data([0]))
+    }
+
     func testChip8CoreExecutionAndPNGThumbnail() throws {
         let rom = Data([
             0x60, 0x04, 0x61, 0x04, 0x62, 0x08, 0xF2, 0x29,
@@ -125,10 +152,17 @@ final class EmulationCoreTests: XCTestCase {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("PixoraReg_\(UUID().uuidString)")
         let registry = CoreRegistry(paths: PixoraPaths(rootURL: tempDir))
 
+        XCTAssertEqual(ConsoleSystem.allCases.count, 13)
         XCTAssertTrue(registry.hasAvailableCore(for: .nes))
         XCTAssertTrue(registry.hasAvailableCore(for: .gb))
         XCTAssertTrue(registry.hasAvailableCore(for: .gbc))
         XCTAssertTrue(registry.hasAvailableCore(for: .chip8))
-        XCTAssertFalse(registry.hasAvailableCore(for: .gba))
+        XCTAssertFalse(ConsoleSystem.gba.externalCoreCandidates.isEmpty)
+        XCTAssertFalse(ConsoleSystem.snes.externalCoreCandidates.isEmpty)
+        XCTAssertFalse(ConsoleSystem.n64.externalCoreCandidates.isEmpty)
+        XCTAssertFalse(ConsoleSystem.nds.externalCoreCandidates.isEmpty)
+        XCTAssertFalse(ConsoleSystem.ps1.externalCoreCandidates.isEmpty)
+        XCTAssertFalse(ConsoleSystem.genesis.externalCoreCandidates.isEmpty)
+        XCTAssertFalse(ConsoleSystem.pce.externalCoreCandidates.isEmpty)
     }
 }

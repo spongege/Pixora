@@ -22,6 +22,7 @@ typedef struct {
     double fps;
     double sample_rate;
     double aspect_ratio;
+    uint32_t rotation;
 } px_libretro_info_t;
 
 px_libretro_host_t *px_libretro_create(const char *system_dir, const char *save_dir);
@@ -32,7 +33,22 @@ bool px_libretro_load_game(px_libretro_host_t *host, const char *rom_path, const
 void px_libretro_unload_game(px_libretro_host_t *host);
 void px_libretro_reset(px_libretro_host_t *host);
 
+/* Core option overrides (key/value strings queried via RETRO_ENVIRONMENT_GET_VARIABLE) */
+void px_libretro_set_option(px_libretro_host_t *host, const char *key, const char *value);
+void px_libretro_set_controller_device(px_libretro_host_t *host, unsigned port, unsigned device);
+void px_libretro_set_fast_forward(px_libretro_host_t *host, bool fast_forward);
+unsigned px_libretro_disc_info(px_libretro_host_t *host, unsigned *current_index);
+bool px_libretro_select_disc(px_libretro_host_t *host, unsigned index);
+
+/* Cheat codes (Game Genie, Action Replay, GameShark, Raw) */
+void px_libretro_cheat_reset(px_libretro_host_t *host);
+void px_libretro_cheat_set(px_libretro_host_t *host, unsigned index, bool enabled, const char *code);
+
 void px_libretro_set_buttons(px_libretro_host_t *host, int player, uint32_t button_mask);
+/* Sets continuous dual analog stick axes (-32767..32767; +X right, +Y down). */
+void px_libretro_set_analog(px_libretro_host_t *host, int player, int16_t lx, int16_t ly, int16_t rx, int16_t ry);
+/* Sets touchscreen / pointer input (-32767..32767 across full framebuffer) for Nintendo DS touch screens. */
+void px_libretro_set_pointer(px_libretro_host_t *host, int16_t x, int16_t y, bool pressed);
 void px_libretro_step_frame(px_libretro_host_t *host, px_ring_buffer_t *audio_ring);
 
 const uint32_t *px_libretro_framebuffer(const px_libretro_host_t *host, uint32_t *out_width, uint32_t *out_height);

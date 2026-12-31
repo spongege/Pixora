@@ -1,76 +1,61 @@
 # Pixora
 
-一款专为 **macOS** 与 **iPhone** 打造的原生轻量化复古游戏掌机应用，集多平台游戏模拟、本地游戏库管理、游戏内存档（SRAM）、即时存档（Save State）、Metal 硬件着色器与外接手柄支持于一体。
+Pixora 是面向 macOS 14+ 和 iPhone（iOS 17+）的原生复古掌机。应用内置模拟核心，游戏由玩家导入。在 Finder 或“文件”中用 Pixora 打开单个 ROM 会直接启动游戏。游戏库的 **Continue Playing** 显示上次存档的实际画面，点一下即可回到该场景。
 
-> **免责声明**：Pixora 不内置、也不分发任何受版权保护的游戏 ROM 或 BIOS 文件。安装后请使用您合法拥有的本地游戏文件自行导入。
 
----
-
-## 核心特性
-
-- **双平台原生统一体验**：基于 SwiftUI + Metal + AVAudioEngine 构建，支持 **macOS 14+** 与 **iPhone (iOS 17+)**，共享同一套核心逻辑与存档格式。
-- **开箱即用的内置 C11 模拟核心 + 动态核心扩展**：
-  - 内置零依赖 C11 核心：**NES**（Mapper 0/1/2/3/4/7）、**Game Boy / Game Boy Color**（ROM / MBC1 / MBC2 / MBC3 / MBC5）、**CHIP-8**。
-  - 动态外部核心宿主（Libretro C ABI）：可按需将 `.dylib` / `.framework` 核心放入 `Cores/` 目录，扩展 **GBA、SNES、Sega Genesis / Mega Drive** 等更多机种。
-- **完整存档系统**：
-  - **游戏内存档（`.sav`）**：自动检测 SRAM 脏写并原子落盘，保留 `.bak` 防崩溃备份，支持导入与导出。
-  - **即时存档（`.pxstate`）**：自带 ROM SHA-256 与核心 ID 校验、zlib 压缩封装与 PNG 截图缩略图；支持自动存档（Auto Save）、快速存档（Quick Save）、多手动槽位、重命名与锁定保护（防误覆盖/误删）。
-  - **实时回溯（Rewind）**：内存有界环形缓冲区，随时回退操作。
-- **性能与低延迟设计**：
-  - 独立实时仿真线程（Mach `THREAD_TIME_CONSTRAINT_POLICY` + `mach_wait_until` 精准 60fps 节拍）。
-  - 无锁 C11 SPSC 音频环形缓冲直连 `AVAudioSourceNode`，音频渲染回调零内存分配。
-  - 统一内存零拷贝 Metal 纹理上传，内置 4 种硬件着色器：**Sharp Pixel**、**Retro CRT**、**Handheld LCD**、**Smooth**。
-- **输入与操控**：
-  - iPhone 端专用 UIKit 多点触控虚拟掌机手柄（支持方向键 8 向滑动、肩键与多键同按、触觉反馈），横屏透明悬浮，连接外接手柄时自动淡出。
-  - macOS 端零延迟硬件键码映射（方向键 + Z/X/A/S/Q/E + Space 快进 + Tab 回溯 + F5/F8 快速存取档）。
-  - 原生支持 PlayStation DualSense、Xbox、Nintendo Switch Pro / Joy-Con、Backbone 与 MFi 手柄。
+> **免责声明**：Pixora 不内置、也不分发任何受版权保护的游戏 ROM 文件。安装后请导入您合法拥有的本地游戏文件。
 
 ---
 
-## 目录结构
+## 核心亮点（零配置、开箱即玩）
 
-```text
-Pixora/
-├── Package.swift                 # SwiftPM 模块与测试配置
-├── project.yml                   # XcodeGen 双平台工程配置 (Pixora-macOS / Pixora-iOS)
-├── Makefile                      # 快捷构建与测试命令
-├── AppResources/                 # macOS / iOS Info.plist 与 entitlements
-├── Sources/
-│   ├── PixoraCCores/             # 高性能 C11 核心（无锁音频环、CHIP-8、GB/GBC、NES、动态核心宿主）
-│   ├── PixoraCore/               # 游戏库存储、ROM 头解析、ZIP 解压、存档管理、路径与设置
-│   ├── PixoraEmulation/          # 模拟核心抽象、CoreRegistry、双缓冲帧交换、回溯与实时会话
-│   ├── PixoraRenderAudio/        # Metal 着色器与渲染器、低延迟 AVAudioEngine 音频输出
-│   ├── PixoraInput/              # 键盘映射、GCController 手柄管理、输入聚合与触觉反馈
-│   └── PixoraApp/                # macOS & iPhone SwiftUI 界面（游戏库、运行界面、虚拟手柄、存档管理、设置）
-├── Tests/
-│   ├── CCoresTests/              # C11 核心单元测试（可在 Linux 与 macOS 直接运行）
-│   └── PixoraCoreTests/          # Swift XCTest 单元测试套件
-├── scripts/                      # macOS .app、iOS 未签名 .ipa 与 Xcode 工程生成脚本
-└── docs/
-    ├── ARCHITECTURE.md           # 架构设计与模块职责说明
-    └── INSTALL.md                # macOS 与 iPhone 完整构建、侧载安装与 ROM 导入指南
-```
+### 1. 内置 9 大生产级开源核心，支持的机种与格式
+构建 `Pixora.app` (macOS) 与 `Pixora.ipa` (iPhone) 时自动编译并打包全部 **9 个成熟开源核心**，常见卡带游戏可直接运行：
+
+| 机种 | 扩展名 | 内置打包核心 | 特性与 BIOS 需求 |
+| --- | --- | --- | --- |
+| **NES / Famicom** | `.nes` `.unf` `.fds` | **FCEUmm** | 卡带游戏可直接运行，FDS 磁盘需要另备兼容 BIOS |
+| **SNES / Super Famicom** | `.sfc` `.smc` `.fig` `.swc` | **Snes9x** | Mode 7 / SuperFX / SA-1、免 BIOS |
+| **Nintendo 64** | `.n64` `.z64` `.v64` | **ParaLLEl N64** | Angrylion 软件渲染，Metal 呈现画面、360° 模拟摇杆 + C 键 + Z 扳机、免 JIT / 免 BIOS |
+| **Game Boy / GBC** | `.gb` `.gbc` | **Gambatte** | 精确时钟、RTC、5 套经典 DMG 配色、免 BIOS |
+| **Game Boy Advance** | `.gba` | **VBA-Next** | **内置 HLE BIOS**、无需外部 BIOS 文件 |
+| **Nintendo DS** | `.nds` | **melonDS** | **内置 FreeBIOS 免 BIOS**、双屏 5 种布局、**直接触屏/鼠标点击下屏**、麦克风吹气键 |
+| **Sega Genesis / Mega Drive** | `.md` `.gen` `.smd` | **Genesis Plus GX** | YM2612 FM、6 键手柄、免 BIOS |
+| **PlayStation 1** | `.chd` `.pbp` `.cue` `.iso` `.m3u` | **PCSX-ReARMed** | **内置 HLE BIOS**（也可放真实 BIOS 自动识别）、DualShock 双摇杆、免 JIT |
+| **Master System / Game Gear** | `.sms` `.gg` | **Genesis Plus GX** | 免 BIOS |
+| **PC Engine / TurboGrafx-16** | `.pce` | **Beetle PCE Fast** | 免 BIOS |
+| **CHIP-8 / Super-CHIP** | `.ch8` `.c8` | **Pixora 内置 C11** | 零依赖内置 |
+
+CUE 音轨与 M3U 多碟清单可连同文件夹或 ZIP 一起导入。ZIP 也可批量导入卡带。导入结果会显示新增、重复和失败的文件及原因。游戏自带的电池存档与即时存档分别保存。退出或切到后台时，自动存档会轮换保留最近两份，锁定的存档会继续保留。游戏详情里的 **Share Game Shortcut** 可生成按 ROM 内容识别的链接，另一台已导入同一 ROM 的设备也能用它续玩。
+
+### 2. 完整掌机体验与差异化增强
+- **原厂质感分机种 iPhone 掌机皮肤 + 4 套主题 + 自定义 `.pxskin` 导入**：基于 UIKit 原生多点触控，针对 **NES、SNES（四色 ABXY）、N64（真 360° 模拟摇杆 + 四向黄 C 键 + Z 扳机）、GB（DMG 灰白紫红）、GBC（葡萄紫）、GBA（靛蓝肩键）、Nintendo DS（双屏直触 + MIC 键）、Genesis（6 键）、PlayStation（△○×□ + L1/R1/L2/R2）** 打造专属外壳；内置 **Original Console / Midnight Stealth / Atomic Translucent / Minimalist Glass** 4 套皮肤风格并支持导入自定义 `.pxskin`/`.json` 皮肤包；支持按键缩放/透明度、横屏 DS 穿透触控、触觉反馈与手柄自动淡出。
+- **P1–P4 手柄分配与交互式全键位重映射**：支持同时连接 1–4 个 PlayStation / Xbox / Switch / Backbone / MFi 手柄并自由分配玩家位、一键切换 **Nintendo A↔B / X↔Y 布局**、自定义每个手柄键位及 macOS 键盘交互式改键。
+- **单游戏独立设置 + 自定义合集 + 批量管理**：可为每款游戏单独覆盖着色器、画面比例、DMG 配色、DS 分屏模式、快进倍率、启动自动读档与首选核心，并支持自定义合集分类、多选批量收藏/删除与右键/长按一键续玩最新存档。
+- **全来源封面工作室**：自动匹配 No-Intro / Redump 官方高清封面，并支持 **自定义标题在线搜图预览、剪贴板粘贴、系统相册（PhotosPicker）与本地文件** 4 种换封面方式，按机种真实盒装比例展示书架。
+- **跨设备 iCloud Drive / 共享文件夹双向同步与备份**：无需付费 Apple 开发者账号（免费侧载同样可用），Mac 与 iPhone 指向同一 iCloud Drive 文件夹即可自动双向同步电池存档（`.sav` + `.bak` 保护）、即时存档（`.pxstate`）、金手指、封面与皮肤，并支持一键本地全量快照备份。
+- **专业级音频与存档体验**：支持 **遵循 iPhone 静音开关** 与 **与 Spotify / Apple Music / 播客混音播放**；暂停菜单内置 **实时即时存档缩略图快捷条**，配合 **24MB 实时回溯（Rewind）**、**最高 8x 快进**、**Hold-Lock 锁定 + 15Hz Turbo 连发**、**金手指**、**4 套解析级 Metal 着色器** 与 **一键截图**。
+- **4 种零门槛导 ROM 方式**：本地文件/文件夹、macOS 拖拽、**内置局域网 Wi-Fi 浏览器拖拽传 ROM**、直链 URL 下载、`Inbox/` 启动自动扫描入库。
 
 ---
 
 ## 快速构建与测试
 
 ```bash
-# 1. 运行 C11 核心单元测试（Linux / macOS 通用）
+# 1. 运行内置 C11 核心测试（Linux / macOS 通用）
 make test-c
 
-# 2. 运行 Swift 核心与模拟集成测试（macOS）
+# 2. 编译并验证全部生产级开源核心（Linux）
+make test-prod-cores
+
+# 3. 运行 Swift 核心与模拟测试（macOS）
 make test-swift
 
-# 3. 打包 macOS 独立应用 build/macos/Pixora.app
+# 4. 一键编译 9 核心并打包 macOS 独立应用 build/macos/Pixora.app
 make app-macos
 
-# 4. 生成 Xcode 双平台工程 Pixora.xcodeproj（需安装 xcodegen）
-make xcodegen
-
-# 5. 构建未签名 iOS 侧载包 build/artifacts/Pixora-iOS-unsigned.ipa
+# 5. 一键编译 9 核心并打包 iPhone 侧载包 build/artifacts/Pixora-iOS-unsigned.ipa
 make ipa-ios
 ```
 
-详细的 **macOS 安装方法**、**iPhone 侧载教程（Xcode / AltStore / SideStore / Sideloadly / TrollStore）** 及 **ROM / 外部核心导入说明**，请参阅 [docs/INSTALL.md](docs/INSTALL.md)。
-架构设计说明请参阅 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+完整安装与 iPhone 侧载指南（AltStore / SideStore / Sideloadly / Xcode）请参阅 [docs/INSTALL.md](docs/INSTALL.md)；架构设计请参阅 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。

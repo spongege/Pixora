@@ -20,8 +20,8 @@ Pixora.xcodeproj/project.xcworkspace/xcuserdata/
 
 # Local test binaries & generated cores
 Tests/CCoresTests/test_cores
+Tests/CCoresTests/test_production_cores
 Tests/CCoresTests/mock_core.*
-Tests/CCoresTests/mock_libretro_core.*
 *.o
 *.dylib
 *.so

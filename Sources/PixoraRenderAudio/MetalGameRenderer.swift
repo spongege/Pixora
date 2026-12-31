@@ -20,6 +20,7 @@ public final class MetalGameRenderer: NSObject, MTKViewDelegate {
 
     public var videoFilter: VideoFilter = .sharpPixel
     public var aspectMode: AspectMode = .nativeAspect
+    public private(set) var lastNDCScale: SIMD2<Float> = SIMD2<Float>(1, 1)
 
     public init?(device: MTLDevice, frameExchange: FrameExchange) {
         self.device = device
@@ -71,6 +72,7 @@ public final class MetalGameRenderer: NSObject, MTKViewDelegate {
             if let tex = gameTexture, texWidth > 0, texHeight > 0 {
                 let drawSize = view.drawableSize
                 let ndc = computeNDCScale(drawableSize: drawSize)
+                lastNDCScale = ndc
                 var uniforms = PixoraShaderUniforms(
                     sourceSize: SIMD2<Float>(Float(texWidth), Float(texHeight)),
                     outputSize: SIMD2<Float>(Float(max(1, drawSize.width)), Float(max(1, drawSize.height))),
@@ -110,6 +112,20 @@ public final class MetalGameRenderer: NSObject, MTKViewDelegate {
         gameTexture = device.makeTexture(descriptor: desc)
         texWidth = width
         texHeight = height
+    }
+
+    /// Converts a top-left normalized view point (0...1, 0...1) into Libretro pointer space (-32767...32767),
+    /// accounting for letterboxing/pillarboxing in nativeAspect and integerScale modes.
+    public func normalizedPointerState(unitX: Double, unitY: Double, isPressed: Bool) -> TouchPointerState {
+        guard isPressed else { return .released }
+        let sx = max(0.01, Double(lastNDCScale.x))
+        let sy = max(0.01, Double(lastNDCScale.y))
+        let gx = ((unitX * 2.0) - 1.0) / sx
+        let gy = ((unitY * 2.0) - 1.0) / sy
+        guard abs(gx) <= 1.02 && abs(gy) <= 1.02 else { return .released }
+        let cx = max(-1.0, min(1.0, gx))
+        let cy = max(-1.0, min(1.0, gy))
+        return TouchPointerState(x: Int16(cx * 32767.0), y: Int16(cy * 32767.0), isPressed: true)
     }
 
     private func computeNDCScale(drawableSize: CGSize) -> SIMD2<Float> {

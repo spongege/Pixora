@@ -24,8 +24,37 @@ final class PixoraCoreTests: XCTestCase {
     func testConsoleDetectionAndSanitization() throws {
         XCTAssertEqual(ConsoleSystem.detect(fileExtension: "nes"), .nes)
         XCTAssertEqual(ConsoleSystem.detect(fileExtension: "sfc"), .snes)
+        XCTAssertEqual(ConsoleSystem.detect(fileExtension: "z64"), .n64)
+        XCTAssertEqual(ConsoleSystem.detect(fileExtension: "nds"), .nds)
+        XCTAssertEqual(ConsoleSystem.detect(fileExtension: "chd"), .ps1)
         XCTAssertEqual(ConsoleSystem.detect(fileExtension: "md"), .genesis)
+        XCTAssertEqual(ConsoleSystem.detect(fileExtension: "sms"), .sms)
+        XCTAssertEqual(ConsoleSystem.detect(fileExtension: "gg"), .gg)
+        XCTAssertEqual(ConsoleSystem.detect(fileExtension: "pce"), .pce)
         XCTAssertEqual(ConsoleSystem.detect(fileExtension: "ch8"), .chip8)
+
+        // N64 big-endian header parsing
+        var n64 = Data(repeating: 0, count: 0x40)
+        n64[0] = 0x80; n64[1] = 0x37; n64[2] = 0x12; n64[3] = 0x40
+        let n64Title = Array("SUPER PIXORA 64".utf8)
+        n64.replaceSubrange(0x20..<(0x20 + n64Title.count), with: n64Title)
+        let n64Meta = try ROMHeaderParser.parse(data: n64, fileName: "Super_Pixora_64 (USA).z64")
+        XCTAssertEqual(n64Meta.system, .n64)
+        XCTAssertEqual(n64Meta.internalHeaderTitle, "SUPER PIXORA 64")
+
+        // Nintendo DS header parsing
+        var nds = Data(repeating: 0, count: 0x20)
+        let ndsTitle = Array("PIXORA DS".utf8)
+        nds.replaceSubrange(0..<ndsTitle.count, with: ndsTitle)
+        let ndsCode = Array("APXE".utf8)
+        nds.replaceSubrange(0x0C..<0x10, with: ndsCode)
+        let ndsMeta = try ROMHeaderParser.parse(data: nds, fileName: "Pixora DS (USA).nds")
+        XCTAssertEqual(ndsMeta.system, .nds)
+        XCTAssertEqual(ndsMeta.internalHeaderTitle, "PIXORA DS")
+        XCTAssertEqual(ndsMeta.mapperInfo, "Nintendo DS • APXE")
+
+        // IEEE CRC32 standard test vector ("123456789" -> CBF43926)
+        XCTAssertEqual(ROMHeaderParser.crc32Hex(of: Data("123456789".utf8)), "CBF43926")
 
         // .gb file with CGB flag 0xC0 promotes to .gbc
         var cgbROM = Data(repeating: 0, count: 0x200)
@@ -36,6 +65,25 @@ final class PixoraCoreTests: XCTestCase {
             ROMHeaderParser.sanitizeDisplayTitle(from: "Super_Adventure (USA) (Rev 1) [!].nes"),
             "Super Adventure"
         )
+    }
+
+    func testCheatStorePersistence() async throws {
+        let store = CheatStore(paths: paths)
+        let gameID = UUID()
+        let added = try await store.add(gameID: gameID, name: "Infinite Lives", code: "sxiopo", format: .gameGenie)
+        XCTAssertEqual(added.code, "SXIOPO")
+        XCTAssertTrue(added.isEnabled)
+
+        var list = await store.enabledCheats(for: gameID)
+        XCTAssertEqual(list.count, 1)
+
+        _ = try await store.toggle(id: added.id, gameID: gameID)
+        list = await store.enabledCheats(for: gameID)
+        XCTAssertTrue(list.isEmpty)
+
+        _ = try await store.delete(id: added.id, gameID: gameID)
+        let all = await store.cheats(for: gameID)
+        XCTAssertTrue(all.isEmpty)
     }
 
     func testINESHeaderParsing() throws {
@@ -78,8 +126,10 @@ final class PixoraCoreTests: XCTestCase {
 
         let extracted = try ZipExtractor.extractEntries(from: zip)
         XCTAssertEqual(extracted.count, 1)
-        XCTAssertEqual(extracted[0].fileName, "demo.ch8")
-        XCTAssertEqual(extracted[0].data, payload)
+        let entry = try XCTUnwrap(extracted.first)
+        XCTAssertEqual(entry.fileName, "demo.ch8")
+        XCTAssertEqual(entry.relativePath, "demo.ch8")
+        XCTAssertEqual(entry.data, payload)
     }
 
     // MARK: - Library Store & ROM Importer
@@ -140,6 +190,7 @@ final class PixoraCoreTests: XCTestCase {
         let sram1 = Data(repeating: 0x11, count: 8192)
         let sram2 = Data(repeating: 0x22, count: 8192)
         try await saveManager.saveBatterySave(sram1, for: game)
+        try await saveManager.saveBatterySave(sram2, for: game)
         try await saveManager.saveBatterySave(sram2, for: game)
 
         let loadedSRAM = await saveManager.loadBatterySave(for: game)
@@ -213,11 +264,163 @@ final class PixoraCoreTests: XCTestCase {
 
         XCTAssertTrue(agg.toggleSustained(.r))
         XCTAssertTrue(latest.contains(.r))
+        XCTAssertTrue(agg.toggleTurbo(.a))
+        XCTAssertTrue(agg.isTurbo(.a))
+
+        var latestAnalog: AnalogStickState = .zero
+        agg.onAnalogStateChanged = { analog, player in
+            if player == 0 { latestAnalog = analog }
+        }
+        agg.updateTouchAnalog(AnalogStickState(lx: 24000, ly: -12000))
+        XCTAssertEqual(latestAnalog.lx, 24000)
+        XCTAssertEqual(latestAnalog.ly, -12000)
+
         agg.resetAll()
         XCTAssertEqual(latest, [])
+        XCTAssertEqual(latestAnalog, .zero)
+        XCTAssertTrue(agg.turboButtons.isEmpty)
+
+        // Hardware controller button mapping + Nintendo A/B swap
+        var ctrlMap = ControllerButtonMapping()
+        XCTAssertEqual(ctrlMap.retroButton(for: .faceA), .b)
+        XCTAssertEqual(ctrlMap.retroButton(for: .faceB), .a)
+        ctrlMap.swapABXY = true
+        XCTAssertEqual(ctrlMap.retroButton(for: .faceA), .a)
+        XCTAssertEqual(ctrlMap.retroButton(for: .faceB), .b)
+        ctrlMap.set(.start, for: .l3)
+        XCTAssertEqual(ctrlMap.retroButton(for: .l3), .start)
+    }
+
+    func testPerGameOverridesCollectionsAndSync() async throws {
+        let store = LibraryStore(paths: paths)
+        let importer = ROMImporter(paths: paths, store: store)
+        let res = try await importer.importData(Data([0x60, 0x01, 0x12, 0x00]), fileName: "SyncTest.ch8")
+
+        let overrides = GameOverrides(videoFilter: .crt, aspectMode: .integerScale, fastForwardMultiplier: 4)
+        let updated = try await store.updateOverrides(id: res.entry.id, overrides: overrides)
+        XCTAssertEqual(updated?.overrides?.videoFilter, .crt)
+        XCTAssertEqual(updated?.overrides?.fastForwardMultiplier, 4)
+
+        _ = try await store.setCollections(id: res.entry.id, collections: ["RPGs", "Commute", "RPGs"])
+        let cols = await store.allCollectionNames()
+        XCTAssertEqual(cols, ["Commute", "RPGs"])
+
+        // Custom skin manager round-trip
+        let skinMgr = SkinManager(paths: paths)
+        let skin = CustomSkinDescriptor(name: "Cyber Amber", deckHex: "#101218", buttonAHex: "#FFAA00")
+        try skinMgr.saveDescriptor(skin)
+        XCTAssertEqual(skinMgr.listCustomSkins().first?.name, "Cyber Amber")
+
+        // Bidirectional Sync & Backup test
+        let remoteDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PixoraRemoteSync_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: remoteDir) }
+
+        let saveMgr = SaveManager(paths: paths)
+        try await saveMgr.saveBatterySave(Data(repeating: 0x77, count: 512), for: res.entry)
+
+        let syncMgr = LibrarySyncManager(paths: paths)
+        let report1 = try await syncMgr.sync(with: remoteDir, includeROMs: false)
+        XCTAssertGreaterThanOrEqual(report1.uploadedFiles, 1)
+
+        // Second sync with no changes skips
+        let report2 = try await syncMgr.sync(with: remoteDir, includeROMs: false)
+        XCTAssertEqual(report2.uploadedFiles, 0)
+        XCTAssertEqual(report2.downloadedFiles, 0)
+
+        let backupDir = try await syncMgr.createLocalBackupSnapshot()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupDir.path))
     }
 
     // MARK: - Synthetic ZIP Builder
+
+    func testInboxKeepsFailedAndUnrelatedFilesAndDeduplicatesConcurrentImports() async throws {
+        let group = paths.inboxDirectory.appendingPathComponent("Weekend")
+        try FileManager.default.createDirectory(at: group, withIntermediateDirectories: true)
+        let good = group.appendingPathComponent("Puzzle.ch8")
+        let bad = group.appendingPathComponent("Broken.nes")
+        let notes = group.appendingPathComponent("notes.txt")
+        let bytes = Data([0x60, 1, 0x12, 0])
+        try bytes.write(to: good)
+        try Data().write(to: bad)
+        try Data("keep me".utf8).write(to: notes)
+        let store = LibraryStore(paths: paths)
+        let importer = ROMImporter(paths: paths, store: store)
+        async let inbox = importer.scanInbox()
+        async let second = importer.importData(bytes, fileName: "Other.ch8")
+        let (summary, other) = try await (inbox, second)
+        XCTAssertNil(summary.singlePlayableGame)
+        XCTAssertEqual(summary.failed.map(\.fileName), ["Broken.nes"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: good.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: bad.path))
+        XCTAssertEqual(try String(contentsOf: notes), "keep me")
+        let games = await store.allGames()
+        XCTAssertEqual(games.map(\.id), [other.entry.id])
+        let link = try XCTUnwrap(GameLaunchLink.url(for: other.entry))
+        XCTAssertEqual(GameLaunchLink.digest(from: link), other.entry.sha256)
+        XCTAssertNil(GameLaunchLink.digest(from: URL(string: "pixora://play/bad")!))
+    }
+
+    func testAutoSaveRotationPreservesLockedStatesAndThumbnails() async throws {
+        let manager = SaveManager(paths: paths)
+        let game = GameEntry(title: "Puzzle", system: .chip8, romRelativePath: "chip8/demo.ch8",
+                             originalFileName: "demo.ch8", sha256: String(repeating: "a", count: 64), fileSizeBytes: 4)
+        func checkpoint(_ value: UInt8) async throws -> SaveStateRecord {
+            try await manager.saveState(game: game, slot: SaveStateRecord.autoSaveSlot, coreID: "test",
+                                        rawState: Data([value]), thumbnailPNG: Data([value]))
+        }
+        let first = try await checkpoint(1)
+        let second = try await checkpoint(2)
+        let third = try await checkpoint(3)
+        var states = await manager.listSaveStates(for: game.id)
+        XCTAssertEqual(states.map(\.id), [third.id, second.id])
+        let firstFile = await manager.stateFileURL(for: first)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: firstFile.path))
+        let previous = try await manager.loadState(record: states[1], expectedGame: game, expectedCoreID: "test")
+        XCTAssertEqual(previous, Data([2]))
+        _ = try await manager.toggleLock(record: second)
+        let fourth = try await checkpoint(4)
+        states = await manager.listSaveStates(for: game.id)
+        XCTAssertEqual(states.filter(\.isAutoSave).map(\.id), [fourth.id, third.id])
+        XCTAssertTrue(states.contains { $0.id == second.id && $0.isLocked && $0.slot > 0 })
+        let recent = await manager.recentCheckpoints(for: [game], limit: 3)
+        XCTAssertEqual(recent.first?.state.id, fourth.id)
+    }
+
+    func testDiscPlaylistImportsOnceAndKeepsRelativeTracks() async throws {
+        let store = LibraryStore(paths: paths)
+        let importer = ROMImporter(paths: paths, store: store)
+        let folder = tempRoot.appendingPathComponent("Selected")
+        let files = [
+            ("Weekend.m3u", Data("#EXTM3U\nDiscs/Disc 1.cue\nDisc2.chd\n".utf8)),
+            ("Discs/Disc 1.cue", Data("FILE \"Track 01.bin\" BINARY\n  TRACK 01 MODE2/2352\n".utf8)),
+            ("Discs/Track 01.bin", Data(repeating: 0x32, count: 2352)),
+            ("Disc2.chd", Data([0x12, 0x34]))
+        ]
+        for (name, data) in files {
+            let url = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url)
+        }
+        let first = await importer.importURLs([folder])
+        XCTAssertTrue(first.failed.isEmpty)
+        XCTAssertEqual(first.imported.count, 1)
+        let game = try XCTUnwrap(first.singlePlayableGame)
+        let index = paths.romURL(for: game)
+        try FileManager.default.removeItem(at: folder)
+        for (name, original) in files {
+            XCTAssertEqual(try Data(contentsOf: index.deletingLastPathComponent().appendingPathComponent(name)), original)
+        }
+        let zipped = makeStoredZip(entries: files.map { ("Outer/" + $0.0, $0.1) })
+        let second = await importer.importUploadedBytes(zipped, fileName: "Weekend.zip")
+        XCTAssertTrue(second.failed.isEmpty)
+        XCTAssertEqual(second.duplicates.map(\.id), [game.id])
+        let incomplete = await importer.importUploadedBytes(makeStoredZip(entries: [files[1]]), fileName: "Incomplete.zip")
+        XCTAssertNil(incomplete.singlePlayableGame)
+        XCTAssertTrue(incomplete.failed.contains { $0.reason.contains("Track 01.bin") })
+        try await store.delete(id: game.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: index.deletingLastPathComponent().path))
+    }
 
     private func makeStoredZip(entries: [(String, Data)]) -> Data {
         var archive = Data()

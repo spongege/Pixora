@@ -7,7 +7,7 @@ public final class RewindBuffer {
     private let maxBytes: Int
     private let maxSnapshots: Int
 
-    public init(maxBytes: Int = 12 * 1024 * 1024, maxSnapshots: Int = 180) {
+    public init(maxBytes: Int = 24 * 1024 * 1024, maxSnapshots: Int = 180) {
         self.maxBytes = maxBytes
         self.maxSnapshots = maxSnapshots
     }

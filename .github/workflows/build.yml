@@ -2,46 +2,109 @@ name: Build & Test Pixora
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
+    tags: ['v*']
   pull_request:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: pixora-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  c-cores-tests:
-    name: C11 Emulation Cores Tests (Linux)
+  linux:
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Compile and run C11 core test suite
-        run: make test-c
+      - run: make test-c
+      - name: Install the graphics headers used by the N64 core
+        run: sudo apt-get update -qq && sudo apt-get install -y libgl-dev
+      - run: ./scripts/ci-run.sh make test-prod-cores
 
-  macos-and-ios-build:
-    name: Build macOS App & Unsigned iOS IPA
-    runs-on: macos-15
+  macos:
+    if: github.ref_type != 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Run C11 core tests on Apple Silicon
-        run: make test-c
-
-      - name: Run SwiftPM tests
-        run: swift test
-
-      - name: Build macOS .app bundle
+      - run: make test-c
+      - run: ./scripts/ci-run.sh swift test
+      - run: ./scripts/ci-run.sh make app-macos
+      - name: Archive the application and verify the extracted copy
         run: |
-          chmod +x scripts/build-macos-app.sh scripts/build-ios-ipa.sh scripts/generate-xcode-project.sh
-          ./scripts/build-macos-app.sh
+          set -eu
           mkdir -p build/artifacts
-          (cd build/macos && zip -r ../artifacts/Pixora-macOS.zip Pixora.app)
-
-      - name: Install XcodeGen & build unsigned iOS IPA for sideloading
-        run: |
-          brew install xcodegen
-          ./scripts/build-ios-ipa.sh
-
-      - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v4
+          arch="$(uname -m)"
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' build/macos/Pixora.app/Contents/Info.plist)"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "v$version" = "$GITHUB_REF_NAME"; fi
+          zip="build/artifacts/Pixora-macOS-$arch.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/macos/Pixora.app "$zip"
+          ./scripts/ci-run.sh ./scripts/verify-macos-release.sh "$zip"
+          (cd build/artifacts && shasum -a 256 "Pixora-macOS-$arch.zip" > "Pixora-macOS-$arch.sha256")
+      - uses: actions/upload-artifact@v4
         with:
-          name: pixora-builds
+          name: Pixora-macOS-${{ runner.arch }}
           path: build/artifacts/*
+          if-no-files-found: error
+          retention-days: 3
+
+  iphone:
+    if: github.ref_type != 'tag'
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v xcodegen || brew install xcodegen
+      - run: ./scripts/ci-run.sh ./scripts/build-ios-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pixora-iPhone
+          path: build/artifacts/Pixora-iOS-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download the exact main build that passed all tests
+        run: |
+          run="$(gh api "repos/$GH_REPO/actions/workflows/build.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success" --jq '.workflow_runs[0].id // empty')"
+          test -n "$run" || { echo "No successful main build for $GITHUB_SHA" >&2; exit 1; }
+          mkdir release
+          for arch in ARM64 X64; do
+            gh run download "$run" --name "Pixora-macOS-$arch" --dir release
+          done
+      - name: Publish the verified macOS downloads
+        working-directory: release
+        run: |
+          python3 - <<'PYTHON'
+          import os, plistlib, zipfile
+          for arch in ("arm64", "x86_64"):
+              with zipfile.ZipFile(f"Pixora-macOS-{arch}.zip") as archive:
+                  info = plistlib.loads(archive.read("Pixora.app/Contents/Info.plist"))
+                  assert "v" + info["CFBundleShortVersionString"] == os.environ["GITHUB_REF_NAME"]
+          PYTHON
+          cat Pixora-macOS-*.sha256 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Pixora $GITHUB_REF_NAME" \
+              --notes "macOS 14+. Unzip Pixora, move it to Applications, and open a supported ROM. The ZIP filename identifies its CPU architecture. This build is ad-hoc signed. Upstream core notices are included in the application."
+          fi
+          if [[ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" == true ]]; then
+            gh release upload "$GITHUB_REF_NAME" Pixora-macOS-*.zip SHA256SUMS.txt --clobber
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          fi

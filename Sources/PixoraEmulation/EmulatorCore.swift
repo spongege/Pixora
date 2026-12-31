@@ -118,6 +118,10 @@ public protocol EmulatorCore: AnyObject {
     func loadROM(url: URL, data: Data) throws
     func reset()
     func setInput(_ state: ControllerState, player: Int)
+    func setAnalog(_ state: AnalogStickState, player: Int)
+    func setPointer(_ state: TouchPointerState)
+    var discs: (count: Int, index: Int) { get }
+    func selectDisc(_ index: Int) -> Bool
     func stepFrame(audioRing: OpaquePointer?)
 
     /// Zero-copy read access to the core's latest BGRA8888 framebuffer.
@@ -131,10 +135,22 @@ public protocol EmulatorCore: AnyObject {
     var isBatteryRAMDirty: Bool { get }
     func clearBatteryRAMDirty()
 
+    func applyCheats(_ cheats: [CheatCode])
+    func setOption(key: String, value: String)
+    func setFastForwardHint(_ enabled: Bool)
+
     func shutdown()
 }
 
 public extension EmulatorCore {
+    func setAnalog(_ state: AnalogStickState, player: Int) {}
+    func setPointer(_ state: TouchPointerState) {}
+    var discs: (count: Int, index: Int) { (0, 0) }
+    func selectDisc(_ index: Int) -> Bool { false }
+    func applyCheats(_ cheats: [CheatCode]) {}
+    func setOption(key: String, value: String) {}
+    func setFastForwardHint(_ enabled: Bool) {}
+
     func captureSnapshot() -> FramebufferSnapshot? {
         var result: FramebufferSnapshot?
         withFramebuffer { ptr, w, h in

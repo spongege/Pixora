@@ -350,8 +350,17 @@ static void test_libretro_host(void) {
 
     uint8_t dummy_rom[4] = { 5, 0, 0, 0 };
     assert(px_libretro_load_game(host, "demo.mock", dummy_rom, sizeof(dummy_rom)));
+    unsigned disc = 99;
+    assert(px_libretro_disc_info(host, &disc) == 2 && disc == 0);
+    assert(px_libretro_select_disc(host, 1));
+    assert(!px_libretro_select_disc(host, 2));
+    assert(px_libretro_disc_info(host, &disc) == 2 && disc == 1);
 
-    px_libretro_set_buttons(host, 0, PX_BTN_A);
+    px_libretro_set_buttons(host, 0, PX_BTN_A | PX_BTN_C_UP);
+    px_libretro_set_analog(host, 0, 20000, 0, 0, 0);
+    px_libretro_set_pointer(host, 8192, 16384, true);
+    px_libretro_set_buttons(host, 2, PX_BTN_B);
+    px_libretro_set_analog(host, 3, 0, 4200, 0, 0);
     px_libretro_step_frame(host, ring);
 
     uint32_t w = 0, h = 0;
@@ -361,6 +370,13 @@ static void test_libretro_host(void) {
     assert(px_ring_available_read(ring) == 32);
     assert(px_libretro_sram_size(host) == 64);
     assert(px_libretro_sram_data(host)[0] == 15); /* 5 + 10 */
+    assert(px_libretro_sram_data(host)[1] == 1);  /* Left analog X forwarded */
+    assert(px_libretro_sram_data(host)[2] == 1);  /* N64 C-Up synthesized to Right analog Y */
+    assert(px_libretro_sram_data(host)[3] == 1);  /* DS Pointer touch forwarded */
+    const uint8_t *ports = px_libretro_sram_data(host);
+    assert(ports[12] == 1); /* The core saw the second disc with its tray closed. */
+    assert(ports[4] == 0 && ports[5] == 0 && ports[6] == 1 && ports[7] == 0);
+    assert(ports[8] == 0 && ports[9] == 0 && ports[10] == 0 && ports[11] == 42);
 
     /* Save state & restore */
     size_t st_sz = px_libretro_state_size(host);

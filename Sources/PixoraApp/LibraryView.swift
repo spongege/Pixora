@@ -9,6 +9,7 @@ private enum SidebarSection: Hashable {
     case allGames
     case recentlyPlayed
     case favorites
+    case collection(String)
     case system(ConsoleSystem)
     case settings
 }
@@ -31,11 +32,17 @@ struct MacLibraryView: View {
     @State private var selection: SidebarSection? = .allGames
     @State private var searchText: String = ""
     @State private var showImporter: Bool = false
+    @State private var showWiFiImport: Bool = false
     @State private var isDropTargeted: Bool = false
     @State private var activeSavesGame: GameEntry?
+    @State private var activeCheatsGame: GameEntry?
+    @State private var activeSettingsGame: GameEntry?
+    @State private var activeInfoGame: GameEntry?
     @State private var renamingGame: GameEntry?
     @State private var renameDraft: String = ""
     @State private var artworkTargetGame: GameEntry?
+    @State private var isSelecting: Bool = false
+    @State private var selectedIDs: Set<UUID> = []
 
     var body: some View {
         NavigationSplitView {
@@ -51,10 +58,20 @@ struct MacLibraryView: View {
                         .tag(SidebarSection.favorites)
                 }
 
+                if !coordinator.allCollections.isEmpty {
+                    Section("Collections") {
+                        ForEach(coordinator.allCollections, id: \.self) { col in
+                            Label(col, systemImage: "folder.fill")
+                                .badge(coordinator.games.filter { $0.collections?.contains(col) == true }.count)
+                                .tag(SidebarSection.collection(col))
+                        }
+                    }
+                }
+
                 Section("Systems") {
                     ForEach(ConsoleSystem.allCases) { sys in
                         let count = coordinator.games.filter { $0.system == sys }.count
-                        let ready = coordinator.coreRegistry.hasAvailableCore(for: sys)
+                        let ready = coordinator.availableCores.contains { $0.supportedSystems.contains(sys) }
                         HStack {
                             Circle()
                                 .fill(PixoraTheme.accent(for: sys))
@@ -85,7 +102,9 @@ struct MacLibraryView: View {
             .navigationTitle("Pixora")
         } detail: {
             if selection == .settings {
-                SettingsView()
+                NavigationStack {
+                    SettingsView()
+                }
             } else {
                 libraryGridBody
             }
@@ -99,25 +118,24 @@ struct MacLibraryView: View {
                 Task { await coordinator.importURLs(urls) }
             }
         }
-        .background(
-            Color.clear
-                .fileImporter(
-                    isPresented: Binding(
-                        get: { artworkTargetGame != nil },
-                        set: { if !$0 { artworkTargetGame = nil } }
-                    ),
-                    allowedContentTypes: [.image],
-                    allowsMultipleSelection: false
-                ) { result in
-                    if case .success(let urls) = result, let url = urls.first, let target = artworkTargetGame {
-                        Task { await coordinator.setArtwork(for: target, imageURL: url) }
-                    }
-                    artworkTargetGame = nil
-                }
-        )
+        .sheet(item: $artworkTargetGame) { game in
+            ArtworkPickerSheet(game: game)
+        }
+        .sheet(item: $activeSettingsGame) { game in
+            GameSettingsSheet(game: game)
+        }
         .sheet(item: $activeSavesGame) { game in
             SaveManagerView(game: game, isInGame: false)
                 .frame(minWidth: 560, minHeight: 460)
+        }
+        .sheet(item: $activeCheatsGame) { game in
+            CheatsView(game: game, isInGame: false)
+        }
+        .sheet(item: $activeInfoGame) { game in
+            GameInfoSheet(game: game)
+        }
+        .sheet(isPresented: $showWiFiImport) {
+            WiFiImportSheet(wifiServer: coordinator.wifiServer)
         }
         .alert("Rename Game", isPresented: Binding(
             get: { renamingGame != nil },
@@ -144,6 +162,8 @@ struct MacLibraryView: View {
                 .sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
         case .favorites:
             list = list.filter(\.isFavorite)
+        case .collection(let col):
+            list = list.filter { $0.collections?.contains(col) == true }
         case .system(let sys):
             list = list.filter { $0.system == sys }
         case .settings:
@@ -160,6 +180,7 @@ struct MacLibraryView: View {
         case .allGames: return "All Games"
         case .recentlyPlayed: return "Recently Played"
         case .favorites: return "Favorites"
+        case .collection(let col): return col
         case .system(let sys): return sys.displayName
         case .settings: return "Settings"
         }
@@ -171,16 +192,20 @@ struct MacLibraryView: View {
 
             VStack(spacing: 0) {
                 if let banner = coordinator.importBannerMessage {
-                    importBanner(banner)
+                    ImportResultView(message: banner)
                 }
 
                 if filteredGames.isEmpty {
                     EmptyLibraryView(
                         isFiltered: !searchText.isEmpty || (selection != .allGames),
-                        onImportTap: { showImporter = true }
+                        onImportTap: { showImporter = true },
+                        onWiFiTap: { showWiFiImport = true }
                     )
                 } else {
                     ScrollView {
+                        if selection == .allGames, searchText.isEmpty, !isSelecting, !coordinator.recentSaves.isEmpty {
+                            RecentSavesView().padding([.top, .horizontal], 22)
+                        }
                         LazyVGrid(
                             columns: [GridItem(.adaptive(minimum: 165, maximum: 210), spacing: 18)],
                             spacing: 20
@@ -189,9 +214,21 @@ struct MacLibraryView: View {
                                 GameCardView(
                                     game: game,
                                     artworkURL: coordinator.paths.artworkURL(for: game),
-                                    hasCore: coordinator.coreRegistry.hasAvailableCore(for: game.system),
-                                    onPlay: { Task { await coordinator.launchGame(game) } },
+                                    hasCore: coordinator.availableCores.contains { $0.supportedSystems.contains(game.system) },
+                                    isSelectionMode: isSelecting,
+                                    isSelected: selectedIDs.contains(game.id),
+                                    onPlay: {
+                                        if isSelecting {
+                                            toggleSelection(game.id)
+                                        } else {
+                                            Task { await coordinator.launchGame(game) }
+                                        }
+                                    },
+                                    onResumeLatest: { Task { await coordinator.resumeLatestSave(for: game) } },
                                     onManageSaves: { activeSavesGame = game },
+                                    onManageCheats: { activeCheatsGame = game },
+                                    onGameSettings: { activeSettingsGame = game },
+                                    onShowInfo: { activeInfoGame = game },
                                     onToggleFavorite: { Task { await coordinator.toggleFavorite(game) } },
                                     onRename: {
                                         renameDraft = game.title
@@ -227,20 +264,69 @@ struct MacLibraryView: View {
         .searchable(text: $searchText, prompt: "Search games...")
         .toolbar {
             ToolbarItemGroup {
-                Menu {
-                    Picker("Sort By", selection: $settings.librarySortOrder) {
-                        ForEach(LibrarySortOrder.allCases) { order in
-                            Text(order.displayName).tag(order)
+                if isSelecting {
+                    Text("\(selectedIDs.count) Selected")
+                        .font(.caption.weight(.semibold))
+                    Button {
+                        Task {
+                            await coordinator.batchSetFavorite(ids: selectedIDs, isFavorite: true)
+                            isSelecting = false
+                            selectedIDs.removeAll()
                         }
+                    } label: {
+                        Label("Favorite", systemImage: "star.fill")
                     }
-                } label: {
-                    Label("Sort", systemImage: "arrow.up.arrow.down")
-                }
+                    .disabled(selectedIDs.isEmpty)
 
-                Button {
-                    showImporter = true
-                } label: {
-                    Label("Import ROMs", systemImage: "plus.circle.fill")
+                    Button(role: .destructive) {
+                        Task {
+                            await coordinator.batchDelete(ids: selectedIDs)
+                            isSelecting = false
+                            selectedIDs.removeAll()
+                        }
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .disabled(selectedIDs.isEmpty)
+
+                    Button("Done") {
+                        isSelecting = false
+                        selectedIDs.removeAll()
+                    }
+                } else {
+                    Menu {
+                        Picker("Sort By", selection: $settings.librarySortOrder) {
+                            ForEach(LibrarySortOrder.allCases) { order in
+                                Text(order.displayName).tag(order)
+                            }
+                        }
+                        Divider()
+                        Button {
+                            isSelecting = true
+                            selectedIDs.removeAll()
+                        } label: {
+                            Label("Select Multiple Games", systemImage: "checkmark.circle")
+                        }
+                        Button {
+                            Task { await coordinator.fetchAllMissingArtwork() }
+                        } label: {
+                            Label("Fetch Missing Box Art", systemImage: "photo.on.rectangle.angled")
+                        }
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                    }
+
+                    Button {
+                        showWiFiImport = true
+                    } label: {
+                        Label("Wi-Fi / URL", systemImage: "wifi")
+                    }
+
+                    Button {
+                        showImporter = true
+                    } label: {
+                        Label("Import ROMs", systemImage: "plus.circle.fill")
+                    }
                 }
             }
         }
@@ -249,24 +335,9 @@ struct MacLibraryView: View {
         }
     }
 
-    private func importBanner(_ message: String) -> some View {
-        HStack {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(PixoraTheme.accentMint)
-            Text(message)
-                .font(.subheadline)
-            Spacer()
-            Button {
-                coordinator.importBannerMessage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(PixoraTheme.surfaceElevated)
+    private func toggleSelection(_ id: UUID) {
+        if selectedIDs.contains(id) { selectedIDs.remove(id) }
+        else { selectedIDs.insert(id) }
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -333,10 +404,18 @@ private struct IOSLibraryTab: View {
     @EnvironmentObject private var settings: AppSettings
 
     @State private var selectedSystem: ConsoleSystem? = nil
+    @State private var selectedCollection: String? = nil
     @State private var favoritesOnly: Bool = false
     @State private var searchText: String = ""
     @State private var showImporter: Bool = false
+    @State private var showWiFiImport: Bool = false
     @State private var activeSavesGame: GameEntry?
+    @State private var activeCheatsGame: GameEntry?
+    @State private var activeSettingsGame: GameEntry?
+    @State private var activeInfoGame: GameEntry?
+    @State private var groupByConsole: Bool = true
+    @State private var isSelecting: Bool = false
+    @State private var selectedIDs: Set<UUID> = []
     @State private var renamingGame: GameEntry?
     @State private var renameDraft: String = ""
     @State private var artworkTargetGame: GameEntry?
@@ -345,6 +424,9 @@ private struct IOSLibraryTab: View {
         var list = coordinator.games
         if let sys = selectedSystem {
             list = list.filter { $0.system == sys }
+        }
+        if let col = selectedCollection {
+            list = list.filter { $0.collections?.contains(col) == true }
         }
         if favoritesOnly {
             list = list.filter(\.isFavorite)
@@ -370,25 +452,16 @@ private struct IOSLibraryTab: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if let banner = coordinator.importBannerMessage {
-                            HStack {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(PixoraTheme.accentMint)
-                                Text(banner).font(.footnote)
-                                Spacer()
-                                Button { coordinator.importBannerMessage = nil } label: {
-                                    Image(systemName: "xmark").font(.caption2)
-                                }
-                            }
-                            .padding(12)
-                            .background(PixoraTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 12))
-                            .padding(.horizontal)
+                            ImportResultView(message: banner).padding(.horizontal)
                         }
 
-                        if let recent = continueGame, searchText.isEmpty, selectedSystem == nil, !favoritesOnly {
+                        if !coordinator.recentSaves.isEmpty, searchText.isEmpty, selectedSystem == nil, selectedCollection == nil, !favoritesOnly, !isSelecting {
+                            RecentSavesView().padding(.horizontal)
+                        } else if let recent = continueGame, searchText.isEmpty, selectedSystem == nil, selectedCollection == nil, !favoritesOnly, !isSelecting {
                             ContinuePlayingHero(
                                 game: recent,
                                 artworkURL: coordinator.paths.artworkURL(for: recent),
-                                onResume: { Task { await coordinator.launchGame(recent) } },
+                                onResume: { Task { await coordinator.resumeLatestSave(for: recent) } },
                                 onSaves: { activeSavesGame = recent }
                             )
                             .padding(.horizontal)
@@ -398,30 +471,54 @@ private struct IOSLibraryTab: View {
 
                         if filteredGames.isEmpty {
                             EmptyLibraryView(
-                                isFiltered: !searchText.isEmpty || selectedSystem != nil || favoritesOnly,
-                                onImportTap: { showImporter = true }
+                                isFiltered: !searchText.isEmpty || selectedSystem != nil || selectedCollection != nil || favoritesOnly,
+                                onImportTap: { showImporter = true },
+                                onWiFiTap: { showWiFiImport = true }
                             )
                             .padding(.top, 24)
+                        } else if groupByConsole && selectedSystem == nil && selectedCollection == nil && searchText.isEmpty && !favoritesOnly {
+                            let activeSystems = ConsoleSystem.allCases.filter { sys in
+                                filteredGames.contains(where: { $0.system == sys })
+                            }
+                            ForEach(activeSystems) { sys in
+                                let sysGames = filteredGames.filter { $0.system == sys }
+                                VStack(alignment: .leading, spacing: 12) {
+                                    HStack(spacing: 8) {
+                                        RoundedRectangle(cornerRadius: 3)
+                                            .fill(PixoraTheme.accent(for: sys))
+                                            .frame(width: 4, height: 18)
+                                        Text(sys.displayName)
+                                            .font(.headline)
+                                            .foregroundStyle(.white)
+                                        Spacer()
+                                        Text("\(sysGames.count)")
+                                            .font(.caption.monospacedDigit().weight(.bold))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(PixoraTheme.accent(for: sys).opacity(0.22), in: Capsule())
+                                            .foregroundStyle(PixoraTheme.accent(for: sys))
+                                    }
+                                    .padding(.horizontal)
+
+                                    LazyVGrid(
+                                        columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)],
+                                        spacing: 16
+                                    ) {
+                                        ForEach(sysGames) { game in
+                                            iosGameCard(game)
+                                        }
+                                    }
+                                    .padding(.horizontal)
+                                }
+                                .padding(.bottom, 10)
+                            }
                         } else {
                             LazyVGrid(
                                 columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)],
                                 spacing: 16
                             ) {
                                 ForEach(filteredGames) { game in
-                                    GameCardView(
-                                        game: game,
-                                        artworkURL: coordinator.paths.artworkURL(for: game),
-                                        hasCore: coordinator.coreRegistry.hasAvailableCore(for: game.system),
-                                        onPlay: { Task { await coordinator.launchGame(game) } },
-                                        onManageSaves: { activeSavesGame = game },
-                                        onToggleFavorite: { Task { await coordinator.toggleFavorite(game) } },
-                                        onRename: {
-                                            renameDraft = game.title
-                                            renamingGame = game
-                                        },
-                                        onChangeArtwork: { artworkTargetGame = game },
-                                        onDelete: { Task { await coordinator.deleteGame(game) } }
-                                    )
+                                    iosGameCard(game)
                                 }
                             }
                             .padding(.horizontal)
@@ -435,20 +532,72 @@ private struct IOSLibraryTab: View {
             .searchable(text: $searchText, prompt: "Search games...")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Picker("Sort", selection: $settings.librarySortOrder) {
-                            ForEach(LibrarySortOrder.allCases) { order in
-                                Text(order.displayName).tag(order)
-                            }
+                    if isSelecting {
+                        Button("Done") {
+                            isSelecting = false
+                            selectedIDs.removeAll()
                         }
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down.circle")
+                    } else {
+                        Menu {
+                            Picker("Sort", selection: $settings.librarySortOrder) {
+                                ForEach(LibrarySortOrder.allCases) { order in
+                                    Text(order.displayName).tag(order)
+                                }
+                            }
+                            Divider()
+                            Button {
+                                isSelecting = true
+                                selectedIDs.removeAll()
+                            } label: {
+                                Label("Select Games", systemImage: "checkmark.circle")
+                            }
+                            Button {
+                                groupByConsole.toggle()
+                            } label: {
+                                Label(groupByConsole ? "Flat Grid View" : "Group by Console",
+                                      systemImage: groupByConsole ? "square.grid.2x2" : "rectangle.stack")
+                            }
+                            Button {
+                                Task { await coordinator.fetchAllMissingArtwork() }
+                            } label: {
+                                Label("Fetch Missing Box Art", systemImage: "photo.on.rectangle.angled")
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down.circle")
+                        }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showImporter = true } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.title3)
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if isSelecting {
+                        Button {
+                            Task {
+                                await coordinator.batchSetFavorite(ids: selectedIDs, isFavorite: true)
+                                isSelecting = false
+                                selectedIDs.removeAll()
+                            }
+                        } label: {
+                            Image(systemName: "star.fill")
+                        }
+                        .disabled(selectedIDs.isEmpty)
+
+                        Button(role: .destructive) {
+                            Task {
+                                await coordinator.batchDelete(ids: selectedIDs)
+                                isSelecting = false
+                                selectedIDs.removeAll()
+                            }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .disabled(selectedIDs.isEmpty)
+                    } else {
+                        Button { showWiFiImport = true } label: {
+                            Image(systemName: "wifi")
+                        }
+                        Button { showImporter = true } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title3)
+                        }
                     }
                 }
             }
@@ -461,24 +610,23 @@ private struct IOSLibraryTab: View {
                     Task { await coordinator.importURLs(urls) }
                 }
             }
-            .background(
-                Color.clear
-                    .fileImporter(
-                        isPresented: Binding(
-                            get: { artworkTargetGame != nil },
-                            set: { if !$0 { artworkTargetGame = nil } }
-                        ),
-                        allowedContentTypes: [.image],
-                        allowsMultipleSelection: false
-                    ) { result in
-                        if case .success(let urls) = result, let url = urls.first, let target = artworkTargetGame {
-                            Task { await coordinator.setArtwork(for: target, imageURL: url) }
-                        }
-                        artworkTargetGame = nil
-                    }
-            )
+            .sheet(item: $artworkTargetGame) { game in
+                ArtworkPickerSheet(game: game)
+            }
+            .sheet(item: $activeSettingsGame) { game in
+                GameSettingsSheet(game: game)
+            }
             .sheet(item: $activeSavesGame) { game in
                 SaveManagerView(game: game, isInGame: false)
+            }
+            .sheet(item: $activeCheatsGame) { game in
+                CheatsView(game: game, isInGame: false)
+            }
+            .sheet(item: $activeInfoGame) { game in
+                GameInfoSheet(game: game)
+            }
+            .sheet(isPresented: $showWiFiImport) {
+                WiFiImportSheet(wifiServer: coordinator.wifiServer)
             }
             .alert("Rename Game", isPresented: Binding(
                 get: { renamingGame != nil },
@@ -496,15 +644,51 @@ private struct IOSLibraryTab: View {
         }
     }
 
+    private func iosGameCard(_ game: GameEntry) -> some View {
+        GameCardView(
+            game: game,
+            artworkURL: coordinator.paths.artworkURL(for: game),
+            hasCore: coordinator.availableCores.contains { $0.supportedSystems.contains(game.system) },
+            isSelectionMode: isSelecting,
+            isSelected: selectedIDs.contains(game.id),
+            onPlay: {
+                if isSelecting {
+                    if selectedIDs.contains(game.id) { selectedIDs.remove(game.id) }
+                    else { selectedIDs.insert(game.id) }
+                } else {
+                    Task { await coordinator.launchGame(game) }
+                }
+            },
+            onResumeLatest: { Task { await coordinator.resumeLatestSave(for: game) } },
+            onManageSaves: { activeSavesGame = game },
+            onManageCheats: { activeCheatsGame = game },
+            onGameSettings: { activeSettingsGame = game },
+            onShowInfo: { activeInfoGame = game },
+            onToggleFavorite: { Task { await coordinator.toggleFavorite(game) } },
+            onRename: {
+                renameDraft = game.title
+                renamingGame = game
+            },
+            onChangeArtwork: { artworkTargetGame = game },
+            onDelete: { Task { await coordinator.deleteGame(game) } }
+        )
+    }
+
     private var filterChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                FilterChip(title: "All", isSelected: selectedSystem == nil && !favoritesOnly) {
+                FilterChip(title: "All", isSelected: selectedSystem == nil && selectedCollection == nil && !favoritesOnly) {
                     selectedSystem = nil
+                    selectedCollection = nil
                     favoritesOnly = false
                 }
                 FilterChip(title: "Favorites", icon: "star.fill", isSelected: favoritesOnly) {
                     favoritesOnly.toggle()
+                }
+                ForEach(coordinator.allCollections, id: \.self) { col in
+                    FilterChip(title: col, icon: "folder.fill", isSelected: selectedCollection == col) {
+                        selectedCollection = (selectedCollection == col) ? nil : col
+                    }
                 }
                 ForEach(ConsoleSystem.allCases) { sys in
                     FilterChip(
@@ -657,8 +841,14 @@ private struct GameCardView: View {
     let game: GameEntry
     let artworkURL: URL?
     let hasCore: Bool
+    var isSelectionMode: Bool = false
+    var isSelected: Bool = false
     let onPlay: () -> Void
+    let onResumeLatest: () -> Void
     let onManageSaves: () -> Void
+    let onManageCheats: () -> Void
+    let onGameSettings: () -> Void
+    let onShowInfo: () -> Void
     let onToggleFavorite: () -> Void
     let onRename: () -> Void
     let onChangeArtwork: () -> Void
@@ -669,10 +859,16 @@ private struct GameCardView: View {
             Button(action: onPlay) {
                 ZStack(alignment: .bottomTrailing) {
                     CartridgeCoverView(game: game, artworkURL: artworkURL)
-                        .aspectRatio(1.0, contentMode: .fit)
+                        .aspectRatio(CGFloat(game.system.coverAspectRatio), contentMode: .fit)
+                        .frame(maxWidth: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 14))
 
-                    if !hasCore {
+                    if isSelectionMode {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .foregroundStyle(isSelected ? PixoraTheme.accentAmber : .white.opacity(0.8))
+                            .padding(8)
+                    } else if !hasCore {
                         Text("Core Needed")
                             .font(.system(size: 9, weight: .bold))
                             .padding(.horizontal, 6)
@@ -710,18 +906,24 @@ private struct GameCardView: View {
         .background(PixoraTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.06), lineWidth: 1)
+                .stroke(isSelected ? PixoraTheme.accentAmber : Color.white.opacity(0.06), lineWidth: isSelected ? 2 : 1)
         )
         .contextMenu {
             Button { onPlay() } label: { Label("Play Game", systemImage: "play.fill") }
-            Button { onManageSaves() } label: { Label("Manage Saves", systemImage: "opticaldiscdrive") }
+            Button { onResumeLatest() } label: { Label("Resume Latest Save", systemImage: "clock.arrow.circlepath") }
+            Button { onManageSaves() } label: { Label("Save States & .sav", systemImage: "opticaldiscdrive") }
+            if game.system.supportsCheats {
+                Button { onManageCheats() } label: { Label("Cheat Codes", systemImage: "wand.and.stars") }
+            }
+            Button { onGameSettings() } label: { Label("Game Settings & Collections...", systemImage: "slider.horizontal.3") }
+            Button { onShowInfo() } label: { Label("Game Info", systemImage: "info.circle") }
             Button { onToggleFavorite() } label: {
                 Label(game.isFavorite ? "Remove Favorite" : "Add to Favorites",
                       systemImage: game.isFavorite ? "star.slash" : "star")
             }
             Divider()
             Button { onRename() } label: { Label("Rename", systemImage: "pencil") }
-            Button { onChangeArtwork() } label: { Label("Set Cover Artwork...", systemImage: "photo") }
+            Button { onChangeArtwork() } label: { Label("Change Cover Artwork...", systemImage: "photo.on.rectangle.angled") }
             Divider()
             Button(role: .destructive) { onDelete() } label: { Label("Delete from Library", systemImage: "trash") }
         }
@@ -731,6 +933,7 @@ private struct GameCardView: View {
 private struct EmptyLibraryView: View {
     let isFiltered: Bool
     let onImportTap: () -> Void
+    let onWiFiTap: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
@@ -738,28 +941,40 @@ private struct EmptyLibraryView: View {
                 .font(.system(size: 46))
                 .foregroundStyle(PixoraTheme.accentAmber.opacity(0.85))
 
-            Text(isFiltered ? "No Matching Games" : "Your Handheld Library is Empty")
+            Text(isFiltered ? "No Matching Games" : "Drop a ROM & Play Instantly")
                 .font(.title3.weight(.bold))
                 .foregroundStyle(.white)
 
             Text(isFiltered
                  ? "Try clearing your search filter or selecting another console."
-                 : "Pixora ships without built-in ROMs. Import your own .nes, .gb, .gbc, .ch8, .gba, .sfc, .md, or .zip files to start playing.")
+                 : "Import a ROM or ZIP from Files, or send it over Wi-Fi. Your games and saves stay in your library.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
+                .frame(maxWidth: 400)
 
             if !isFiltered {
-                Button(action: onImportTap) {
-                    Label("Import ROMs or ZIP", systemImage: "plus.circle.fill")
-                        .font(.headline)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 11)
-                        .background(PixoraTheme.accentAmber, in: Capsule())
-                        .foregroundStyle(.black)
+                HStack(spacing: 12) {
+                    Button(action: onImportTap) {
+                        Label("Import Files", systemImage: "plus.circle.fill")
+                            .font(.subheadline.weight(.bold))
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 11)
+                            .background(PixoraTheme.accentAmber, in: Capsule())
+                            .foregroundStyle(.black)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onWiFiTap) {
+                        Label("Wi-Fi / URL", systemImage: "wifi")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 11)
+                            .background(PixoraTheme.surfaceCard, in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
                 .padding(.top, 4)
             }
         }

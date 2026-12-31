@@ -4,13 +4,14 @@ import PixoraCore
 import PixoraEmulation
 import PixoraInput
 
-/// Cross-platform settings view for Video, Audio, Saves, Controls, External Cores, and Storage.
+/// Cross-platform settings view for Video, DMG Palettes, Audio, Saves, Rewind, Controls, Bundled Cores, and Wi-Fi Transfer.
 struct SettingsView: View {
     @EnvironmentObject private var coordinator: AppCoordinator
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var controllerManager: GameControllerManager
 
     @State private var showCoreImporter: Bool = false
+    @State private var showWiFiSheet: Bool = false
 
     var body: some View {
         Form {
@@ -25,6 +26,16 @@ struct SettingsView: View {
                         Text(mode.displayName).tag(mode)
                     }
                 }
+                Picker("Game Boy (DMG) Palette", selection: $settings.dmgPalette) {
+                    ForEach(DMGPalette.allCases) { palette in
+                        Text(palette.displayName).tag(palette)
+                    }
+                }
+                Picker("Nintendo DS Screen Layout", selection: $settings.dsScreenLayout) {
+                    ForEach(DSScreenLayout.allCases) { layout in
+                        Text(layout.displayName).tag(layout)
+                    }
+                }
                 Toggle("Show Performance HUD (FPS / Frame Time)", isOn: $settings.showPerformanceHUD)
             }
 
@@ -37,34 +48,50 @@ struct SettingsView: View {
                         .font(.caption.monospacedDigit())
                         .frame(width: 38, alignment: .trailing)
                 }
+                #if os(iOS)
+                Toggle("Respect iPhone Silent Switch", isOn: $settings.respectSilentSwitch)
+                Toggle("Mix With Background Music (Spotify / Podcasts)", isOn: $settings.mixWithBackgroundAudio)
+                #endif
             }
 
-            Section("Emulation & Saves") {
+            Section("Emulation, Saves & Library") {
                 Picker("Fast-Forward Speed", selection: $settings.fastForwardMultiplier) {
                     Text("2x").tag(2)
                     Text("3x").tag(3)
                     Text("4x").tag(4)
+                    Text("8x").tag(8)
                 }
+                Toggle("Enable Instant Rewind Buffer", isOn: $settings.rewindEnabled)
                 Toggle("Auto-Save State on Exit / Background", isOn: $settings.autoSaveOnExit)
                 Toggle("Auto-Load Latest State on Launch", isOn: $settings.autoLoadOnLaunch)
+                Toggle("Auto-Fetch Cover Artwork on Import", isOn: $settings.autoFetchArtwork)
+
+                Button {
+                    Task { await coordinator.fetchAllMissingArtwork() }
+                } label: {
+                    HStack {
+                        Label("Fetch Missing Box Art Now", systemImage: "photo.on.rectangle.angled")
+                        if coordinator.isFetchingArtwork {
+                            Spacer()
+                            ProgressView()
+                        }
+                    }
+                }
+                .disabled(coordinator.isFetchingArtwork || coordinator.games.isEmpty)
             }
 
-            Section("Controllers & Input") {
-                if controllerManager.connectedControllers.isEmpty {
-                    Label("No Hardware Controller Connected", systemImage: "gamecontroller")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(controllerManager.connectedControllers) { ctrl in
-                        HStack {
-                            Image(systemName: "gamecontroller.fill")
-                                .foregroundStyle(PixoraTheme.accentMint)
-                            VStack(alignment: .leading) {
-                                Text(ctrl.name)
-                                Text("Player \(ctrl.playerIndex + 1) • \(ctrl.category)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+            Section("Controllers, Remapping & Handheld Skins") {
+                NavigationLink {
+                    ControlsRemapView()
+                } label: {
+                    HStack {
+                        Label("Controller Remapping, P1–P4 & Skins", systemImage: "gamecontroller.fill")
+                        Spacer()
+                        Text(controllerManager.connectedControllers.isEmpty
+                             ? settings.controllerSkinTheme.displayName
+                             : "\(controllerManager.connectedControllers.count) Connected")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -77,37 +104,31 @@ struct SettingsView: View {
                         .font(.caption.monospacedDigit())
                         .frame(width: 38, alignment: .trailing)
                 }
-                #else
-                DisclosureGroup("Keyboard Controls (Player 1)") {
-                    ForEach(RetroButton.allCases, id: \.rawValue) { btn in
-                        HStack {
-                            Text(btn.displayLabel)
-                            Spacer()
-                            Text(KeyboardMapping.label(forKeyCode: coordinator.keyboardMapping.keyCode(for: btn)))
-                                .font(.system(.caption, design: .monospaced))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(PixoraTheme.surfaceCard, in: RoundedRectangle(cornerRadius: 6))
-                        }
-                    }
-                    HStack {
-                        Text("Fast-Forward / Rewind")
-                        Spacer()
-                        Text("Space / Tab").font(.caption.monospaced()).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Text("Quick Save / Quick Load")
-                        Spacer()
-                        Text("F5 / F8 (or ⌘S / ⌘L)").font(.caption.monospaced()).foregroundStyle(.secondary)
-                    }
-                    Button("Reset Keyboard Defaults") {
-                        coordinator.resetKeyboardMapping()
-                    }
+                HStack {
+                    Text("Virtual Pad Size")
+                    Slider(value: $settings.virtualPadScale, in: 0.8...1.25)
+                    Text("\(Int(settings.virtualPadScale * 100))%")
+                        .font(.caption.monospacedDigit())
+                        .frame(width: 38, alignment: .trailing)
                 }
                 #endif
             }
 
-            Section("Emulation Cores") {
+            Section("Cross-Device Sync & Backups") {
+                NavigationLink {
+                    SyncBackupView()
+                } label: {
+                    HStack {
+                        Label("iCloud Drive / Folder Sync & Backup", systemImage: "icloud.and.arrow.up")
+                        Spacer()
+                        Text(settings.syncFolderDisplayName ?? "Off")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Section("Zero-Config Bundled Cores") {
                 ForEach(ConsoleSystem.allCases) { sys in
                     let installed = coordinator.availableCores.filter { $0.supportedSystems.contains(sys) }
                     HStack {
@@ -121,13 +142,13 @@ struct SettingsView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             } else {
-                                Text("Install external core: \(sys.externalCoreCandidates.first ?? "core") (.dylib)")
+                                Text("Run scripts/build-cores.sh to bundle core")
                                     .font(.caption)
                                     .foregroundStyle(.orange)
                             }
                         }
                         Spacer()
-                        Text(installed.isEmpty ? "Optional" : "Ready")
+                        Text(installed.isEmpty ? "Unbuilt" : "Ready")
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -136,14 +157,22 @@ struct SettingsView: View {
                     }
                 }
 
+                #if os(macOS)
                 Button {
                     showCoreImporter = true
                 } label: {
-                    Label("Install External Core (.dylib)...", systemImage: "cpu")
+                    Label("Add Custom Override Core (.dylib)...", systemImage: "cpu")
                 }
+                #endif
             }
 
-            Section("Storage & Files") {
+            Section("ROM Import & Storage") {
+                Button {
+                    showWiFiSheet = true
+                } label: {
+                    Label("Wi-Fi Browser Transfer & URL Import...", systemImage: "wifi")
+                }
+
                 HStack {
                     Text("Managed Library & Saves")
                     Spacer()
@@ -159,9 +188,9 @@ struct SettingsView: View {
                 }
                 #else
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Files App Access Enabled")
+                    Text("Files App Auto-Import Enabled")
                         .font(.subheadline.weight(.medium))
-                    Text("Manage ROMs, Saves, BIOS, and Cores directly in the iOS Files app under On My iPhone → Pixora.")
+                    Text("Drop ROMs into Files App → On My iPhone → Pixora → Inbox and Pixora imports them automatically on open.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -170,6 +199,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+        .sheet(isPresented: $showWiFiSheet) {
+            WiFiImportSheet(wifiServer: coordinator.wifiServer)
+        }
         .fileImporter(
             isPresented: $showCoreImporter,
             allowedContentTypes: [.item],
