@@ -755,10 +755,14 @@ final class HandheldTouchCanvasView: UIView {
         ctx.addPath(path.cgPath)
         ctx.strokePath()
 
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        let hasRGB = baseColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        let brightness = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        let ink: UIColor = hasRGB && brightness > 0.56 ? UIColor(white: 0.10, alpha: 1) : .white
         let fontSize: CGFloat = isPill ? 10 : (frame.width < 38 ? 13 : (frame.width < 52 ? 16 : 18))
         let attrs: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: fontSize, weight: .black),
-            .foregroundColor: UIColor.white
+            .foregroundColor: ink
         ]
         let text = NSString(string: label)
         let size = text.size(withAttributes: attrs)

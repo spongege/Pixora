@@ -78,8 +78,9 @@ public actor CheatStore {
 
     public func setPreset(_ preset: CatalogCheat, enabled: Bool, for gameID: UUID) throws -> [CheatCode] {
         var list = cheats(for: gameID)
-        if let index = list.firstIndex(where: { $0.code.caseInsensitiveCompare(preset.code) == .orderedSame }) {
-            list[index].isEnabled = enabled
+        let matches = list.indices.filter { preset.matches(list[$0].code) }
+        if let first = matches.first {
+            for index in matches { list[index].isEnabled = enabled && index == first }
         } else if enabled {
             list.append(CheatCode(gameID: gameID, name: preset.name, code: preset.code, format: preset.format))
         }

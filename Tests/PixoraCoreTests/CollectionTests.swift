@@ -31,6 +31,7 @@ final class CollectionTests: XCTestCase {
         let reopened = CheatStore(paths: paths)
         let enabled = await reopened.enabledCheats(for: game)
         XCTAssertEqual(enabled.map(\.code), [preset.code])
+        _ = try await reopened.add(gameID: game, name: "Older manual code", code: preset.code.lowercased(), format: preset.format)
         _ = try await reopened.setPreset(preset, enabled: false, for: game)
         let disabled = await store.enabledCheats(for: game)
         XCTAssertTrue(disabled.isEmpty)

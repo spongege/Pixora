@@ -22,6 +22,13 @@ public struct CatalogCheat: Identifiable, Sendable {
     public let code: String
     public let format: CheatFormat
     public var id: String { code }
+
+    public func matches(_ other: String) -> Bool {
+        func tokens(_ value: String) -> String {
+            value.uppercased().filter { !$0.isWhitespace && $0 != "+" }
+        }
+        return tokens(code) == tokens(other)
+    }
 }
 
 /// The catalog identifies exact cartridge editions independently of filenames and library save identifiers.

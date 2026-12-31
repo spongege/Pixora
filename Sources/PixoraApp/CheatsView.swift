@@ -88,7 +88,7 @@ struct CheatsView: View {
                 } else {
                     ForEach(presets.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { preset in
                         Toggle(isOn: Binding(get: {
-                            cheats.contains { $0.isEnabled && $0.code.caseInsensitiveCompare(preset.code) == .orderedSame }
+                            cheats.contains { $0.isEnabled && preset.matches($0.code) }
                         }, set: { value in
                             Task { await setPreset(preset, enabled: value) }
                         })) {
@@ -221,12 +221,12 @@ struct CheatsView: View {
     }
 
     private func addCheat() async {
-        _ = try? await coordinator.cheatStore.add(
-            gameID: game.id,
-            name: draftName,
-            code: draftCode,
-            format: draftFormat
-        )
+        do {
+            _ = try await coordinator.cheatStore.add(gameID: game.id, name: draftName, code: draftCode, format: draftFormat)
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
         showSaved = true
         draftName = ""
         draftCode = ""
@@ -236,14 +236,16 @@ struct CheatsView: View {
     }
 
     private func toggleCheat(_ cheat: CheatCode) async {
-        _ = try? await coordinator.cheatStore.toggle(id: cheat.id, gameID: game.id)
-        await reload()
-        if isInGame { await session.reloadCheats() }
+        do {
+            cheats = try await coordinator.cheatStore.toggle(id: cheat.id, gameID: game.id)
+            if isInGame { await session.reloadCheats() }
+        } catch { saveError = error.localizedDescription }
     }
 
     private func deleteCheat(_ cheat: CheatCode) async {
-        _ = try? await coordinator.cheatStore.delete(id: cheat.id, gameID: game.id)
-        await reload()
-        if isInGame { await session.reloadCheats() }
+        do {
+            cheats = try await coordinator.cheatStore.delete(id: cheat.id, gameID: game.id)
+            if isInGame { await session.reloadCheats() }
+        } catch { saveError = error.localizedDescription }
     }
 }
