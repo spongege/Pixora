@@ -90,8 +90,9 @@ public struct ROMImporter: Sendable {
         let storedFileName = "\(meta.sha256.prefix(12))_\(safeStem).\(resolvedExt)"
         let relativePath = "\(meta.system.rawValue)/\(storedFileName)"
 
-        let entry = GameEntry(
-            title: meta.cleanTitle,
+        let edition = ROMCatalog.match(system: meta.system, data: data)
+        var entry = GameEntry(
+            title: edition?.title ?? meta.cleanTitle,
             system: meta.system,
             romRelativePath: relativePath,
             originalFileName: fileName,
@@ -102,6 +103,7 @@ public struct ROMImporter: Sendable {
             hasBatteryRAM: meta.hasBatteryRAM,
             mapperInfo: meta.mapperInfo
         )
+        entry.catalogFingerprint = edition?.fingerprint
         return try await store.insertROM(entry, data: data)
     }
 

@@ -46,7 +46,7 @@ open Pixora.xcodeproj
 ### 方式 1：AltStore / SideStore 无线侧载（最推荐，支持手机端自动续签）
 
 1. 获取 `Pixora-iOS-unsigned.ipa`：
-   - 从 GitHub Actions 的成功构建中下载 `Pixora-iPhone` 产物；
+   - 从 v0.4.0 或之后的 GitHub Release 直接下载同名 IPA，用自己的开发者身份侧载；
    - 或在 Mac 上执行 `make ipa-ios` 本地生成（位于 `build/artifacts/Pixora-iOS-unsigned.ipa`）。
 2. 通过 AirDrop 或 iCloud 将 `Pixora-iOS-unsigned.ipa` 发送到 iPhone 的“文件” App。
 3. 打开 **SideStore**（推荐，后续手机端无线自动续签）或 **AltStore** → **My Apps** → **`+`** → 选择 `Pixora-iOS-unsigned.ipa`。

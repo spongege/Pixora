@@ -1,0 +1,87 @@
+--- a/src/libretro/libretro.cpp
++++ b/src/libretro/libretro.cpp
+@@ -1,6 +1,7 @@
+ #include <ctime>
+ #include <string>
+ #include <vector>
++#include <map>
+ 
+ #include <libretro.h>
+ #include <libretro_core_options.h>
+@@ -721,6 +722,8 @@
+ #endif
+ }
+ 
++static std::map<unsigned, ARCode> active_cheats;
++
+ void retro_run(void)
+ {
+    update_input(&input_state);
+@@ -762,7 +765,12 @@
+       NDS::MicInputFrame(NULL, 0);
+    }
+ 
+-   if (current_renderer != CurrentRenderer::None) NDS::RunFrame();
++   if (current_renderer != CurrentRenderer::None)
++   {
++      for (auto &entry : active_cheats)
++         AREngine::RunCheat(entry.second);
++      NDS::RunFrame();
++   }
+ 
+    render_frame();
+ 
+@@ -950,6 +958,7 @@
+ 
+ void retro_unload_game(void)
+ {
++   active_cheats.clear();
+    NDS::DeInit();
+ }
+ 
+@@ -1040,25 +1049,29 @@
+ }
+ 
+ void retro_cheat_reset(void)
+-{}
++{
++   active_cheats.clear();
++}
+ 
+ void retro_cheat_set(unsigned index, bool enabled, const char *code)
+ {
+-   if (!enabled)
++   active_cheats.erase(index);
++   if (!enabled || !code || !*code)
+       return;
+-   ARCode curcode;
+-   std::string str(code);
+-   char * pch =  &*str.begin();
+-   memcpy(curcode.Name, code, 128);
+-   curcode.Enabled=enabled;
+-   curcode.CodeLen=0;
+-   pch = strtok(pch, " +");
+-   while (pch != NULL)
+-   {
+-    curcode.Code[curcode.CodeLen]=(u32)strtol(pch, NULL, 16);
+-    log_cb(RETRO_LOG_INFO, "Adding Code %s (%d) \n",pch, curcode.Code[curcode.CodeLen]);
+-    curcode.CodeLen++;
+-    pch = strtok(NULL, " +");
++
++   ARCode entry = {};
++   entry.Enabled = true;
++   std::string words(code);
++   char *state = nullptr;
++   for (char *word = strtok_r(&words[0], " +", &state); word; word = strtok_r(nullptr, " +", &state))
++   {
++      if (strlen(word) > 8 || entry.CodeLen >= sizeof(entry.Code) / sizeof(entry.Code[0]))
++         return;
++      char *end = nullptr;
++      unsigned long value = strtoul(word, &end, 16);
++      if (*end) return;
++      entry.Code[entry.CodeLen++] = (u32)value;
+    }
+-   AREngine::RunCheat(curcode);
++   if (entry.CodeLen && !(entry.CodeLen & 1))
++      active_cheats[index] = entry;
+ }

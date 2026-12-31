@@ -119,6 +119,12 @@ public struct ArtworkService: Sendable {
             return s.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
+        if let key = game.catalogFingerprint, let edition = ROMCatalog.edition(system: game.system, fingerprint: key) {
+            let exact = sanitize(edition.name)
+            let base = exact.replacingOccurrences(of: #" \(Rev [^)]+\)$"#, with: "", options: .regularExpression)
+            return base == exact ? [exact] : [exact, base]
+        }
+
         // 1. Exact original No-Intro filename stem (highest match rate when ROM keeps region tags)
         let origSanitized = sanitize(originalStem)
         if !origSanitized.isEmpty { names.append(origSanitized) }

@@ -165,8 +165,8 @@ public final class AppSettings: ObservableObject {
         let padScale = defaults.object(forKey: Keys.virtualPadScale) != nil ? defaults.double(forKey: Keys.virtualPadScale) : 1.0
         self.virtualPadScale = min(max(padScale, 0.8), 1.25)
 
-        let skinRaw = defaults.string(forKey: Keys.controllerSkinTheme) ?? ControllerSkinTheme.classicHardware.rawValue
-        self.controllerSkinTheme = ControllerSkinTheme(rawValue: skinRaw) ?? .classicHardware
+        let skinRaw = defaults.string(forKey: Keys.controllerSkinTheme) ?? ControllerSkinTheme.nightAtlas.rawValue
+        self.controllerSkinTheme = ControllerSkinTheme(rawValue: skinRaw) ?? .nightAtlas
         self.activeCustomSkinID = defaults.string(forKey: Keys.activeCustomSkinID)
         self.syncFolderBookmark = defaults.data(forKey: Keys.syncFolderBookmark)
         self.syncFolderDisplayName = defaults.string(forKey: Keys.syncFolderDisplayName)

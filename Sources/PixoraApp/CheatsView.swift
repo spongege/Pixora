@@ -17,70 +17,27 @@ struct CheatsView: View {
     @State private var draftCode: String = ""
     @State private var draftFormat: CheatFormat = .gameGenie
 
+    @State private var presets: [CatalogCheat] = []
+    @State private var editionName: String?
+    @State private var loaded = false
+    @State private var showSaved = false
+    @State private var search = ""
+    @State private var saveError: String?
+
     var body: some View {
         NavigationStack {
             ZStack {
                 PixoraTheme.canvasBackground.ignoresSafeArea()
 
-                if cheats.isEmpty {
-                    VStack(spacing: 14) {
-                        Image(systemName: "wand.and.stars")
-                            .font(.system(size: 42))
-                            .foregroundStyle(PixoraTheme.accentAmber)
-                        Text("No Cheat Codes")
-                            .font(.headline)
-                        Text("Add Game Genie, Action Replay, or GameShark codes for \(game.title). Enabled codes apply immediately.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: 320)
-                        Button {
-                            showAddSheet = true
-                        } label: {
-                            Label("Add Cheat Code", systemImage: "plus.circle.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 9)
-                                .background(PixoraTheme.accentAmber, in: Capsule())
-                                .foregroundStyle(.black)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding()
-                } else {
-                    List {
-                        ForEach(cheats) { cheat in
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(cheat.name)
-                                        .font(.subheadline.weight(.semibold))
-                                    Text(cheat.code)
-                                        .font(.system(.caption, design: .monospaced))
-                                        .foregroundStyle(PixoraTheme.accentAmber)
-                                    Text(cheat.format.displayName)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Toggle("", isOn: Binding(
-                                    get: { cheat.isEnabled },
-                                    set: { _ in Task { await toggleCheat(cheat) } }
-                                ))
-                                .labelsHidden()
-                                .tint(PixoraTheme.accentMint)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    Task { await deleteCheat(cheat) }
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
-                            }
-                        }
-                    }
-                    .scrollContentBackground(.hidden)
+                VStack {
+                    Picker("Cheat source", selection: $showSaved) {
+                        Text("Offline catalog").tag(false)
+                        Text("My codes").tag(true)
+                    }.pickerStyle(.segmented).padding(.horizontal)
+                    if showSaved { savedList } else { presetList }
                 }
             }
+            .searchable(text: $search, prompt: "Find a code")
             .navigationTitle("Cheats • \(game.title)")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -95,7 +52,22 @@ struct CheatsView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .task { await reload() }
+            .task(id: game.id) {
+                await reload()
+                let paths = coordinator.paths
+                let result = await Task.detached(priority: .userInitiated) { [game] in
+                    let edition = ROMCatalog.edition(for: game, paths: paths)
+                    return (edition?.name, edition.map { ROMCatalog.cheats(for: $0) } ?? [])
+                }.value
+                guard !Task.isCancelled else { return }
+                editionName = result.0
+                presets = result.1
+                loaded = true
+                if presets.isEmpty && !cheats.isEmpty { showSaved = true }
+            }
+            .alert("Could not save cheat", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+                Button("OK") { saveError = nil }
+            } message: { Text(saveError ?? "") }
             .sheet(isPresented: $showAddSheet) {
                 addCheatForm
             }
@@ -103,6 +75,94 @@ struct CheatsView: View {
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 400)
         #endif
+    }
+
+    private var presetList: some View {
+        List {
+            Section(editionName ?? game.title) {
+                if !loaded {
+                    ProgressView()
+                } else if presets.isEmpty {
+                    Text(editionName == nil ? "No catalog match for this edition. You can still add a code manually." : "This edition is recognized. There are no bundled codes for it yet.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(presets.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { preset in
+                        Toggle(isOn: Binding(get: {
+                            cheats.contains { $0.isEnabled && $0.code.caseInsensitiveCompare(preset.code) == .orderedSame }
+                        }, set: { value in
+                            Task { await setPreset(preset, enabled: value) }
+                        })) {
+                            VStack(alignment: .leading) {
+                                Text(preset.name)
+                                Text(preset.code).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }.scrollContentBackground(.hidden)
+    }
+
+    @ViewBuilder private var savedList: some View {
+        if cheats.isEmpty {
+
+            VStack(spacing: 14) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 42))
+                    .foregroundStyle(PixoraTheme.accentAmber)
+                Text("No Cheat Codes")
+                    .font(.headline)
+                Text("Add Game Genie, Action Replay, or GameShark codes for \(game.title). Enabled codes apply immediately.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Label("Add Cheat Code", systemImage: "plus.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 9)
+                        .background(PixoraTheme.accentAmber, in: Capsule())
+                        .foregroundStyle(.black)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding()
+        } else {
+            List {
+                ForEach(cheats.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { cheat in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(cheat.name)
+                                .font(.subheadline.weight(.semibold))
+                            Text(cheat.code)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(PixoraTheme.accentAmber)
+                            Text(cheat.format.displayName)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { cheat.isEnabled },
+                            set: { _ in Task { await toggleCheat(cheat) } }
+                        ))
+                        .labelsHidden()
+                        .tint(PixoraTheme.accentMint)
+                    }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            Task { await deleteCheat(cheat) }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+        }
     }
 
     private var addCheatForm: some View {
@@ -153,6 +213,13 @@ struct CheatsView: View {
         cheats = await coordinator.cheatStore.cheats(for: game.id)
     }
 
+    private func setPreset(_ preset: CatalogCheat, enabled: Bool) async {
+        do {
+            cheats = try await coordinator.cheatStore.setPreset(preset, enabled: enabled, for: game.id)
+            if isInGame { await session.reloadCheats() }
+        } catch { saveError = error.localizedDescription }
+    }
+
     private func addCheat() async {
         _ = try? await coordinator.cheatStore.add(
             gameID: game.id,
@@ -160,6 +227,7 @@ struct CheatsView: View {
             code: draftCode,
             format: draftFormat
         )
+        showSaved = true
         draftName = ""
         draftCode = ""
         showAddSheet = false

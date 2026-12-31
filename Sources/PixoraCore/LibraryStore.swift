@@ -55,6 +55,13 @@ public actor LibraryStore {
             if !FileManager.default.fileExists(atPath: url.path) {
                 try data.write(to: url, options: .atomic)
             }
+            if existing.catalogFingerprint == nil, let fingerprint = entry.catalogFingerprint {
+                var upgraded = existing
+                upgraded.catalogFingerprint = fingerprint
+                games[existing.id] = upgraded
+                do { try persist() } catch { games[existing.id] = existing; throw error }
+                return (upgraded, true)
+            }
             return (existing, true)
         }
         let url = paths.romURL(for: entry)

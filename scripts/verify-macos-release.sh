@@ -8,6 +8,7 @@ trap 'rm -rf "$scratch"' EXIT
 ditto -x -k "$archive" "$scratch"
 app="$scratch/Pixora.app"
 plutil -lint "$app/Contents/Info.plist"
+python3 "$repo/scripts/verify-collection.py" "$app/Contents/Resources/Collection"
 codesign --verify --strict --deep --verbose=2 "$app"
 make -C "$repo" test-installed-cores CORE_DIR="$app/Contents/Frameworks"
 

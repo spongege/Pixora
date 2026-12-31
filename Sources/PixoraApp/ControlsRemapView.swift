@@ -136,10 +136,26 @@ struct ControlsRemapView: View {
             }
             #endif
 
-            Section("iPhone Handheld Controller Skins") {
+            Section("Handheld Skins") {
                 Picker("Built-in Skin Style", selection: $settings.controllerSkinTheme) {
                     ForEach(ControllerSkinTheme.allCases) { theme in
                         Text(theme.displayName).tag(theme)
+                    }
+                }
+
+                if settings.controllerSkinTheme == .nightAtlas {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(ConsoleSystem.allCases) { system in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    AtlasArtwork(system: system)
+                                        .frame(width: 144, height: 76)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    Text(system.atlasSkin?.name ?? system.shortName).font(.caption.bold())
+                                    Text(system.shortName).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
                 }
 

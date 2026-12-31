@@ -65,6 +65,7 @@ if [[ -d "$ROOT_DIR/build/cores/ios/Notices" ]]; then
 fi
 (cd "$IPA_STAGE" && zip -qr "$OUT_IPA" Payload)
 
+python3 "$ROOT_DIR/scripts/verify-collection.py" "$OUT_IPA"
 echo "==> Done: $OUT_IPA"
 echo "Bundled core frameworks inside Payload/Pixora.app/Frameworks/:"
 ls -lh "$FW_DST" || true

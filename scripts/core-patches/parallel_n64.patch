@@ -1,0 +1,21 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -5386,14 +5386,10 @@
+       {
+          if (matchLength)
+          {
+-            char *codePartS = (char*)calloc(matchLength, sizeof(*codePartS));
+-
+-            strncpy(codePartS,codeLine+cursor-matchLength,matchLength);
+-            codePartS[matchLength]=0;
+-            codeParts[partCount++]=strtoul(codePartS,NULL,16);
+-            matchLength=0;
+-
+-            free(codePartS);
++            if (matchLength > 8 || partCount >= (int)(sizeof(codeParts) / sizeof(codeParts[0])))
++               return;
++            codeParts[partCount++] = (uint32_t)strtoul(codeLine + cursor - matchLength, NULL, 16);
++            matchLength = 0;
+          }
+       }
+       if (!codeLine[cursor])

@@ -226,6 +226,8 @@ build_one_core() {
 
   local stamp="$OUT_DIR/.$name.revision"
   local fingerprint="$commit $PLATFORM $(uname -m) $(git hash-object "$ROOT_DIR/scripts/build-cores.sh")"
+  local patch_file="$ROOT_DIR/scripts/core-patches/$name.patch"
+  if [[ -f "$patch_file" ]]; then fingerprint+=" $(git hash-object "$patch_file")"; fi
   local binary
   case "$PLATFORM" in
     linux) binary="$OUT_DIR/$target_base.so" ;;
@@ -240,6 +242,9 @@ build_one_core() {
 
   ensure_source "$name" "$slug" "$commit" "$sparse_dirs"
 
+  if [[ -f "$patch_file" ]] && ! git -C "$SRC_ROOT/$name" apply --reverse --check "$patch_file" 2>/dev/null; then
+    git -C "$SRC_ROOT/$name" apply "$patch_file"
+  fi
   local work_dir="$SRC_ROOT/$name/$subdir"
   if [[ "$PLATFORM" != linux && ( "$name" == genesis_plus_gx || "$name" == mednafen_pce_fast ) ]]; then
     # The bundled zlib 1.2.11 otherwise treats modern Darwin as classic Mac OS

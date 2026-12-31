@@ -38,6 +38,14 @@ private struct ConsoleSkinStyle {
         }
 
         switch theme {
+        case .nightAtlas:
+            guard let skin = system.atlasSkin else { return classicStyle(for: system) }
+            let base = uiColor(hex: skin.deck, fallback: .darkGray)
+            let key = uiColor(hex: skin.key, fallback: .systemMint)
+            let light = uiColor(hex: skin.light, fallback: .systemYellow)
+            return ConsoleSkinStyle(deckBackground: base, dpadFill: base, aColor: light, bColor: key,
+                                    xColor: key, yColor: light, shoulderColor: base, pillColor: base,
+                                    labelColor: .white, speakerDots: false)
         case .midnightStealth:
             return ConsoleSkinStyle(
                 deckBackground: UIColor(red: 0.05, green: 0.055, blue: 0.07, alpha: 1),
@@ -273,7 +281,7 @@ struct VirtualHandheldPad: UIViewRepresentable {
         uiView.system = system
         uiView.skinTheme = skinTheme
         uiView.customSkin = customSkin
-        uiView.customBackgroundImage = customBackgroundImageURL.flatMap { UIImage(contentsOfFile: $0.path) }
+        uiView.backgroundURL = customBackgroundImageURL
         uiView.isLandscapeOverlay = isLandscapeOverlay
         uiView.padOpacity = CGFloat(opacity)
         uiView.padScale = CGFloat(scale)
@@ -291,7 +299,14 @@ final class HandheldTouchCanvasView: UIView {
     var system: ConsoleSystem = .nes
     var skinTheme: ControllerSkinTheme = .classicHardware
     var customSkin: CustomSkinDescriptor?
-    var customBackgroundImage: UIImage?
+    private var customBackgroundImage: UIImage?
+    var backgroundURL: URL? {
+        didSet {
+            if oldValue != backgroundURL {
+                customBackgroundImage = backgroundURL.flatMap { UIImage(contentsOfFile: $0.path) }
+            }
+        }
+    }
     var isLandscapeOverlay: Bool = false
     var padOpacity: CGFloat = 0.86
     var padScale: CGFloat = 1.0
@@ -322,6 +337,11 @@ final class HandheldTouchCanvasView: UIView {
         super.layoutSubviews()
         rebuildZones()
         setNeedsDisplay()
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard isLandscapeOverlay else { return super.point(inside: point, with: event) }
+        return zones.contains { $0.frame.insetBy(dx: -3, dy: -3).contains(point) }
     }
 
     private func rebuildZones() {
@@ -569,8 +589,26 @@ final class HandheldTouchCanvasView: UIView {
         let style = ConsoleSkinStyle.style(for: system, theme: skinTheme, customSkin: customSkin)
 
         ctx.saveGState()
+        let atlas = skinTheme == .nightAtlas && customSkin == nil ? AtlasImages.image(for: system) : nil
+        if isLandscapeOverlay, let atlas {
+            let depth = min(bounds.width * 0.17, 128)
+            ctx.saveGState()
+            let panels = UIBezierPath(roundedRect: CGRect(x: -18, y: bounds.height * 0.27, width: depth + 18, height: bounds.height * 0.62), cornerRadius: 28)
+            panels.append(UIBezierPath(roundedRect: CGRect(x: bounds.width - depth, y: bounds.height * 0.27, width: depth + 18, height: bounds.height * 0.62), cornerRadius: 28))
+            panels.addClip()
+            ctx.interpolationQuality = .none
+            atlas.draw(in: bounds, blendMode: .normal, alpha: padOpacity * 0.55)
+            ctx.restoreGState()
+        }
         if !isLandscapeOverlay {
-            if let bg = customBackgroundImage {
+            if let atlas {
+                ctx.interpolationQuality = .none
+                let scale = max(bounds.width / atlas.size.width, bounds.height / atlas.size.height)
+                let size = CGSize(width: atlas.size.width * scale, height: atlas.size.height * scale)
+                atlas.draw(in: CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height))
+                ctx.setFillColor(UIColor.black.withAlphaComponent(0.19).cgColor)
+                ctx.fill(bounds)
+            } else if let bg = customBackgroundImage {
                 bg.draw(in: rect)
             } else {
                 ctx.setFillColor(style.deckBackground.cgColor)

@@ -5,25 +5,23 @@ struct ImportResultView: View {
     let message: String
     @EnvironmentObject private var coordinator: AppCoordinator
     @State private var showDetails = false
+    @State private var cheatsGame: GameEntry?
 
     var body: some View {
-        HStack {
-            if let summary = coordinator.lastImport, !summary.failed.isEmpty {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(PixoraTheme.accentAmber)
-            } else {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(PixoraTheme.accentMint)
-            }
-            Text(message).font(.subheadline)
-            Spacer()
-            if let summary = coordinator.lastImport {
-                if let game = summary.singlePlayableGame {
-                    Button("Play") { Task { await coordinator.launchGame(game) } }
-                        .accessibilityLabel("Play \(game.title)")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: coordinator.lastImport?.failed.isEmpty == false ? "exclamationmark.triangle" : "checkmark.circle")
+                Text(message).font(.subheadline)
+                Spacer()
+                if coordinator.lastImport != nil {
+                    Button("Details") { showDetails = true }
                 }
-                Button("Details") { showDetails = true }
+                Button { coordinator.importBannerMessage = nil } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("Dismiss")
             }
-            Button { coordinator.importBannerMessage = nil } label: { Image(systemName: "xmark") }
-                .accessibilityLabel("Dismiss")
+            if let game = coordinator.lastImport?.singlePlayableGame {
+                ImportGameRow(game: game, onPlay: play, onCodes: { cheatsGame = $0 })
+            }
         }
         .padding(12)
         .background(PixoraTheme.surfaceElevated)
@@ -31,23 +29,27 @@ struct ImportResultView: View {
             NavigationStack {
                 List {
                     if let summary = coordinator.lastImport {
-                        if !summary.failed.isEmpty {
-                            Section("Needs Attention") {
-                                ForEach(summary.failed.indices, id: \.self) { index in
-                                    let item = summary.failed[index]
-                                    VStack(alignment: .leading) {
-                                        Text(item.fileName)
-                                        Text(item.reason).font(.caption).foregroundStyle(.secondary)
-                                    }
+                        ForEach(summary.failed.indices, id: \.self) { index in
+                            let failure = summary.failed[index]
+                            Label {
+                                VStack(alignment: .leading) {
+                                    Text(failure.fileName)
+                                    Text(failure.reason).font(.caption).foregroundStyle(.secondary)
+                                }
+                            } icon: { Image(systemName: "exclamationmark.triangle") }
+                        }
+                        if !summary.imported.isEmpty {
+                            Section("Added") {
+                                ForEach(summary.imported) { game in
+                                    ImportGameRow(game: game, onPlay: play, onCodes: { cheatsGame = $0 })
                                 }
                             }
                         }
-                        if !summary.imported.isEmpty {
-                            Section("Added") { ForEach(summary.imported) { Text($0.title) } }
-                        }
                         if !summary.duplicates.isEmpty {
                             Section("Already in Library") {
-                                ForEach(summary.duplicates.indices, id: \.self) { Text(summary.duplicates[$0].title) }
+                                ForEach(summary.duplicates.indices, id: \.self) { index in
+                                    ImportGameRow(game: summary.duplicates[index], onPlay: play, onCodes: { cheatsGame = $0 })
+                                }
                             }
                         }
                     }
@@ -55,9 +57,63 @@ struct ImportResultView: View {
                 .navigationTitle("Import Results")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showDetails = false } } }
             }
+            .sheet(item: Binding(get: { showDetails ? cheatsGame : nil }, set: { cheatsGame = $0 })) { game in
+                CheatsView(game: game, isInGame: false)
+            }
             #if os(macOS)
-            .frame(minWidth: 420, minHeight: 300)
+            .frame(minWidth: 460, minHeight: 320)
             #endif
+        }
+        .sheet(item: Binding(get: { showDetails ? nil : cheatsGame }, set: { cheatsGame = $0 })) { game in
+            CheatsView(game: game, isInGame: false)
+        }
+    }
+
+    private func play(_ game: GameEntry, _ resume: Bool) {
+        showDetails = false
+        Task {
+            if resume { await coordinator.resumeLatestSave(for: game) }
+            else { await coordinator.launchGame(game) }
+        }
+    }
+}
+
+private struct ImportGameRow: View {
+    let game: GameEntry
+    let onPlay: (GameEntry, Bool) -> Void
+    let onCodes: (GameEntry) -> Void
+    @EnvironmentObject private var coordinator: AppCoordinator
+    @State private var hasSave = false
+    @State private var count = 0
+    @State private var editionName: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            AtlasArtwork(system: game.system)
+                .frame(width: 56, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(game.title).font(.headline).lineLimit(2)
+                Text([game.system.shortName, editionName].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if count > 0 {
+                    Button("\(count) catalog codes") { onCodes(game) }
+                        .font(.caption).buttonStyle(.borderless)
+                }
+            }
+            Spacer(minLength: 0)
+            if coordinator.availableCores.contains(where: { $0.supportedSystems.contains(game.system) }) {
+                Button(hasSave ? "Resume" : "Play") { onPlay(game, hasSave) }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .task(id: game.id) {
+            hasSave = await coordinator.saveManager.latestSaveState(for: game.id) != nil
+            if let id = game.catalogFingerprint, let edition = ROMCatalog.edition(system: game.system, fingerprint: id) {
+                editionName = String(edition.name.dropFirst(edition.title.count)).trimmingCharacters(in: .whitespaces)
+                if editionName?.isEmpty == true { editionName = nil }
+                count = ROMCatalog.cheats(for: edition).count
+            }
         }
     }
 }

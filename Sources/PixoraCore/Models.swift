@@ -161,6 +161,7 @@ public struct GameOverrides: Codable, Sendable, Hashable {
 
 /// Built-in switchable virtual handheld controller skin themes for iPhone.
 public enum ControllerSkinTheme: String, CaseIterable, Codable, Identifiable, Sendable {
+    case nightAtlas
     case classicHardware
     case midnightStealth
     case translucentRetro
@@ -170,6 +171,7 @@ public enum ControllerSkinTheme: String, CaseIterable, Codable, Identifiable, Se
 
     public var displayName: String {
         switch self {
+        case .nightAtlas:       return "Night Atlas"
         case .classicHardware:  return "Original Console"
         case .midnightStealth:  return "Midnight Stealth"
         case .translucentRetro: return "Atomic Translucent"
@@ -221,6 +223,7 @@ public struct GameEntry: Codable, Identifiable, Sendable, Hashable {
     public var romRelativePath: String
     public var originalFileName: String
     public var sha256: String
+    public var catalogFingerprint: String?
     public var crc32: String?
     public var fileSizeBytes: Int64
     public var dateAdded: Date
@@ -283,6 +286,7 @@ public enum CheatFormat: String, CaseIterable, Codable, Identifiable, Sendable {
     case gameGenie
     case actionReplay
     case gameShark
+    case codeBreaker
     case raw
 
     public var id: String { rawValue }
@@ -291,6 +295,7 @@ public enum CheatFormat: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .gameGenie:    return "Game Genie"
         case .actionReplay: return "Action Replay"
+        case .codeBreaker:  return "CodeBreaker"
         case .gameShark:    return "GameShark"
         case .raw:          return "Raw Address"
         }

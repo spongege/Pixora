@@ -1,0 +1,80 @@
+{
+  "gb": {
+    "name": "Fern Signal",
+    "deck": "#213d37",
+    "light": "#e5eea2",
+    "key": "#72c59a"
+  },
+  "gbc": {
+    "name": "Koi Crossing",
+    "deck": "#363454",
+    "light": "#ffe39e",
+    "key": "#ed8478"
+  },
+  "gba": {
+    "name": "Solar Ferry",
+    "deck": "#233e52",
+    "light": "#ffdb78",
+    "key": "#60cad5"
+  },
+  "nes": {
+    "name": "Last Tram",
+    "deck": "#382d46",
+    "light": "#ffd095",
+    "key": "#e37c83"
+  },
+  "snes": {
+    "name": "Violet Summit",
+    "deck": "#393653",
+    "light": "#ffdb9d",
+    "key": "#bd9ee9"
+  },
+  "n64": {
+    "name": "Orbital Pass",
+    "deck": "#1b3454",
+    "light": "#fbd595",
+    "key": "#72d4ab"
+  },
+  "nds": {
+    "name": "Twin Domes",
+    "deck": "#263855",
+    "light": "#e7e6ab",
+    "key": "#8bd3ec"
+  },
+  "genesis": {
+    "name": "Night Express",
+    "deck": "#28223f",
+    "light": "#ffa663",
+    "key": "#77c9d9"
+  },
+  "sms": {
+    "name": "Ember Mill",
+    "deck": "#473947",
+    "light": "#ffe1ac",
+    "key": "#b4d392"
+  },
+  "gg": {
+    "name": "Drift Balloon",
+    "deck": "#2a4a61",
+    "light": "#ffe6a4",
+    "key": "#f19870"
+  },
+  "pce": {
+    "name": "Coral Beacon",
+    "deck": "#394457",
+    "light": "#ffdfa1",
+    "key": "#e8837a"
+  },
+  "ps1": {
+    "name": "Silver Array",
+    "deck": "#2a354e",
+    "light": "#e5dfbe",
+    "key": "#9dcbd0"
+  },
+  "chip8": {
+    "name": "Binary Rise",
+    "deck": "#203a44",
+    "light": "#ceefaa",
+    "key": "#6ed4b6"
+  }
+}

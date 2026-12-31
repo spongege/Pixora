@@ -76,6 +76,17 @@ public actor CheatStore {
         return list
     }
 
+    public func setPreset(_ preset: CatalogCheat, enabled: Bool, for gameID: UUID) throws -> [CheatCode] {
+        var list = cheats(for: gameID)
+        if let index = list.firstIndex(where: { $0.code.caseInsensitiveCompare(preset.code) == .orderedSame }) {
+            list[index].isEnabled = enabled
+        } else if enabled {
+            list.append(CheatCode(gameID: gameID, name: preset.name, code: preset.code, format: preset.format))
+        }
+        try persist(list, for: gameID)
+        return list
+    }
+
     private func persist(_ list: [CheatCode], for gameID: UUID) throws {
         try paths.ensureDirectoriesExist()
         let data = try encoder.encode(list)

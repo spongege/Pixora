@@ -264,6 +264,12 @@ struct GameplayView: View {
                         session.setPointer(ptr)
                     } : nil
                 )
+                .padding(settings.controllerSkinTheme == .nightAtlas ? 12 : 0)
+                .background {
+                    if settings.controllerSkinTheme == .nightAtlas, let system = activeGame?.system {
+                        AtlasArtwork(system: system)
+                    }
+                }
             }
         }
     }

@@ -26,7 +26,9 @@ let package = Package(
         .target(
             name: "PixoraCore",
             dependencies: [],
-            path: "Sources/PixoraCore"
+            path: "Sources/PixoraCore",
+            resources: [.copy("Resources/Collection")],
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .target(
             name: "PixoraEmulation",

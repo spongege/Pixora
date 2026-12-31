@@ -90,7 +90,10 @@ struct CartridgeCoverView: View {
                 endPoint: .bottomTrailing
             )
 
-            // Subtle retro cartridge ridges at top
+            AtlasArtwork(system: game.system, alignment: .trailing)
+            LinearGradient(colors: [.clear, .black.opacity(0.76)], startPoint: .center, endPoint: .bottom)
+
+            // Molded grooves at the top edge.
             VStack(spacing: 4) {
                 ForEach(0..<3, id: \.self) { _ in
                     Capsule()

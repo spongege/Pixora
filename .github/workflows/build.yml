@@ -88,7 +88,8 @@ jobs:
           for arch in ARM64 X64; do
             gh run download "$run" --name "Pixora-macOS-$arch" --dir release
           done
-      - name: Publish the verified macOS downloads
+          gh run download "$run" --name Pixora-iPhone --dir release
+      - name: Publish verified Mac and iPhone downloads
         working-directory: release
         run: |
           python3 - <<'PYTHON'
@@ -97,14 +98,18 @@ jobs:
               with zipfile.ZipFile(f"Pixora-macOS-{arch}.zip") as archive:
                   info = plistlib.loads(archive.read("Pixora.app/Contents/Info.plist"))
                   assert "v" + info["CFBundleShortVersionString"] == os.environ["GITHUB_REF_NAME"]
+          with zipfile.ZipFile("Pixora-iOS-unsigned.ipa") as archive:
+              info = plistlib.loads(archive.read("Payload/Pixora.app/Info.plist"))
+              assert "v" + info["CFBundleShortVersionString"] == os.environ["GITHUB_REF_NAME"]
           PYTHON
           cat Pixora-macOS-*.sha256 > SHA256SUMS.txt
+          sha256sum Pixora-iOS-unsigned.ipa >> SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Pixora $GITHUB_REF_NAME" \
-              --notes "macOS 14+. Unzip Pixora, move it to Applications, and open a supported ROM. The ZIP filename identifies its CPU architecture. This build is ad-hoc signed. Upstream core notices are included in the application."
+              --notes "Night Atlas ships 13 original system skins and an offline edition and cheat catalog. Choose the macOS ZIP for your chip (macOS 14+, ad-hoc signed). The iPhone IPA requires signing with your own provisioning profile (iOS 17+). Import your own games."
           fi
           if [[ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" == true ]]; then
-            gh release upload "$GITHUB_REF_NAME" Pixora-macOS-*.zip SHA256SUMS.txt --clobber
+            gh release upload "$GITHUB_REF_NAME" Pixora-macOS-*.zip Pixora-iOS-unsigned.ipa SHA256SUMS.txt --clobber
             gh release edit "$GITHUB_REF_NAME" --draft=false
           fi

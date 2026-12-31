@@ -28,6 +28,7 @@ echo "==> Assembling $APP_BUNDLE..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE/Contents/Frameworks"
 
+ditto "$ROOT_DIR/Sources/PixoraCore/Resources/Collection" "$APP_BUNDLE/Contents/Resources/Collection"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/Pixora"
 chmod +x "$APP_BUNDLE/Contents/MacOS/Pixora"
 
@@ -57,8 +58,8 @@ fi
 sed \
   -e 's/$(EXECUTABLE_NAME)/Pixora/g' \
   -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/com.pixora.handheld.mac/g' \
-  -e 's/$(MARKETING_VERSION)/0.3.0/g' \
-  -e 's/$(CURRENT_PROJECT_VERSION)/3/g' \
+  -e 's/$(MARKETING_VERSION)/0.4.0/g' \
+  -e 's/$(CURRENT_PROJECT_VERSION)/4/g' \
   "$ROOT_DIR/AppResources/Info-macOS.plist" > "$APP_BUNDLE/Contents/Info.plist"
 
 if command -v codesign >/dev/null 2>&1; then
