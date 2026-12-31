@@ -7,15 +7,17 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from urllib.error import URLError
 from urllib.request import urlopen
+from time import sleep
 
 fixtures = (
     ("colortest.nds", "test.nds",
      "https://raw.githubusercontent.com/andrade824/Homebrew-NDS-Development/f3c0f31faf0ce9931c4effc1eb551626ba051dbe/ColorTest/ColorTest.nds",
      "347c19688244cfa6c31fc400f02e145c7d327fa52198eedd3df458f51d9c11ab"),
-    ("slipstream.z64", "test.z64",
-     "https://raw.githubusercontent.com/hal1984/n64_demos/a50f487d485fca8a418aab8c6a06462d663dc370/demos/01-slipstream/rom/slipstream.z64",
-     "29c8530d0e96245772cb60cdaded4a28ee487081f00e6745f212ce267395451a"),
+    ("junkrunner64-v2.1.z64", "test.z64",
+     "https://github.com/lambertjamesd/n64brew2025/releases/download/v2.1/junkrunner64-v2.1.z64",
+     "cfa90d80f5a66339d3dc5e6b8e773243b0828ba8b7ad31ea2064e9922e050d6a"),
     ("PadTest.zip", "test.m3u",
      "https://github.com/ShendoXT/padtest/releases/download/1.1/PadTest.1.1.zip",
      "bca8d600da8be31510c724812e693d5edbe116dd8370554f5a1e243790d99258"),
@@ -28,8 +30,15 @@ with tempfile.TemporaryDirectory(prefix="pixora-cores-") as scratch:
         if local:
             data = (Path(local) / name).read_bytes()
         else:
-            with urlopen(upstream, timeout=45) as response:
-                data = response.read()
+            for attempt in range(3):
+                try:
+                    with urlopen(upstream, timeout=60) as response:
+                        data = response.read()
+                    break
+                except (OSError, URLError) as error:
+                    if attempt == 2:
+                        raise SystemExit(f"Could not fetch test fixture {name}: {error}")
+                    sleep(2 ** attempt)
         if hashlib.sha256(data).hexdigest() != checksum:
             raise SystemExit(f"Checksum mismatch for test-only fixture {name}")
         dest = Path(scratch) / target

@@ -339,11 +339,6 @@ final class HandheldTouchCanvasView: UIView {
         setNeedsDisplay()
     }
 
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard isLandscapeOverlay else { return super.point(inside: point, with: event) }
-        return zones.contains { $0.frame.insetBy(dx: -3, dy: -3).contains(point) }
-    }
-
     private func rebuildZones() {
         let w = bounds.width
         let h = bounds.height
