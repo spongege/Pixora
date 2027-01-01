@@ -46,6 +46,13 @@ static void test_ring_buffer(void) {
     assert(fabsf(fl[0] - expected) < 1e-4f);
     assert(fabsf(fr[0] + expected) < 1e-4f);
 
+    /* The remaining 166 frames cross the physical boundary at 256. */
+    float left[180], right[180];
+    assert(px_ring_read_float_planar(rb, left, right, 180, 0.75f) == 166);
+    for (size_t i = 0; i < 180; ++i) {
+        float value = i < 166 ? (float)((14 + i) * 10) * (0.75f / 32768) : 0;
+        assert(left[i] == value && right[i] == -value);
+    }
     px_ring_clear(rb);
     assert(px_ring_available_read(rb) == 0);
     px_ring_destroy(rb);
@@ -389,6 +396,16 @@ static void test_libretro_host(void) {
 
     assert(px_libretro_load_state(host, st, st_sz));
     assert(px_libretro_sram_data(host)[0] == 15);
+
+    px_libretro_set_buttons(host, 0, PX_BTN_SELECT);
+    px_ring_clear(ring);
+    px_libretro_step_frames(host, 3, ring); /* 16 duplicate, 17 fresh, 18 duplicate */
+    const uint32_t *latest = px_libretro_framebuffer(host, &w, &h);
+    assert(latest && w == 15 && h == 16);
+    assert(latest[0] == 0xff00008cu && latest[15] == 0xff00ff00u);
+    assert(px_libretro_sram_data(host)[0] == 18 && px_ring_available_read(ring) == 32);
+    px_libretro_step_frames(host, 3, NULL); /* ends on a fresh frame */
+    assert(px_libretro_framebuffer(host, &w, &h)[0] == 0xff0000adu);
 
     free(st);
     px_ring_destroy(ring);

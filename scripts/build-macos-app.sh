@@ -58,8 +58,8 @@ fi
 sed \
   -e 's/$(EXECUTABLE_NAME)/Pixora/g' \
   -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/com.pixora.handheld.mac/g' \
-  -e 's/$(MARKETING_VERSION)/0.4.0/g' \
-  -e 's/$(CURRENT_PROJECT_VERSION)/4/g' \
+  -e 's/$(MARKETING_VERSION)/0.5.0/g' \
+  -e 's/$(CURRENT_PROJECT_VERSION)/5/g' \
   "$ROOT_DIR/AppResources/Info-macOS.plist" > "$APP_BUNDLE/Contents/Info.plist"
 
 if command -v codesign >/dev/null 2>&1; then

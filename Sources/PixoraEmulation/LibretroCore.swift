@@ -149,8 +149,12 @@ public final class LibretroCore: EmulatorCore {
     }
 
     public func stepFrame(audioRing: OpaquePointer?) {
-        guard let h = handle else { return }
-        px_libretro_step_frame(h, audioRing)
+        stepFrames(1, audioRing: audioRing)
+    }
+
+    public func stepFrames(_ count: Int, audioRing: OpaquePointer?) {
+        guard let h = handle, let steps = UInt32(exactly: count), steps > 0 else { return }
+        px_libretro_step_frames(h, steps, audioRing)
         var w: UInt32 = 0
         var hgt: UInt32 = 0
         if px_libretro_framebuffer(h, &w, &hgt) != nil, w > 0, hgt > 0 {

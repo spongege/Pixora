@@ -35,7 +35,12 @@ final class AppCoordinator: ObservableObject {
     @Published var availableCores: [CoreDescriptor] = []
     @Published var customSkins: [CustomSkinDescriptor] = []
     @Published var keyboardMapping: KeyboardMapping
-    @Published var isImporting: Bool = false
+    @Published private var importsInProgress: [UUID: String] = [:]
+    var isImporting: Bool { !importsInProgress.isEmpty }
+    var importActivity: String? {
+        if importsInProgress.count > 1 { return "Importing \(importsInProgress.count) selections…" }
+        return importsInProgress.values.first
+    }
     @Published var isFetchingArtwork: Bool = false
     @Published var isSyncing: Bool = false
     @Published var lastSyncReport: SyncReport?
@@ -232,10 +237,12 @@ final class AppCoordinator: ObservableObject {
 
     func importURLs(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
-        isImporting = true
-        defer { isImporting = false }
-
-        let summary = await importer.importURLs(urls)
+        let id = UUID()
+        importsInProgress[id] = "Scanning files…"
+        defer { importsInProgress[id] = nil }
+        let summary = await importer.importURLs(urls) { @MainActor name in
+            self.importsInProgress[id] = "Importing \(name)…"
+        }
         await finishImport(summary)
     }
 
@@ -245,8 +252,9 @@ final class AppCoordinator: ObservableObject {
             errorMessage = "Please enter a valid http:// or https:// ROM or ZIP URL."
             return
         }
-        isImporting = true
-        defer { isImporting = false }
+        let id = UUID()
+        importsInProgress[id] = "Downloading \(url.lastPathComponent)…"
+        defer { importsInProgress[id] = nil }
 
         let summary = await importer.importFromRemoteURL(url)
         await finishImport(summary)
@@ -356,17 +364,6 @@ final class AppCoordinator: ObservableObject {
         } catch {
             errorMessage = "Invalid skin package: \(error.localizedDescription)"
         }
-    }
-
-    func activeCustomSkin(for system: ConsoleSystem) -> CustomSkinDescriptor? {
-        guard let activeID = settings.activeCustomSkinID,
-              let skin = customSkins.first(where: { $0.id == activeID }) else {
-            return nil
-        }
-        if let targetSys = skin.systemRawValue, targetSys != system.rawValue {
-            return nil
-        }
-        return skin
     }
 
     func configureSyncFolder(_ folderURL: URL) {

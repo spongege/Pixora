@@ -210,6 +210,12 @@ struct px_libretro_host {
 
     uint32_t *framebuffer;
     size_t fb_capacity_pixels;
+    bool defer_video;
+    uint8_t *pending_pixels;
+    size_t pending_capacity;
+    unsigned pending_width, pending_height;
+    size_t pending_pitch;
+    int pending_format;
     uint32_t fb_width;
     uint32_t fb_height;
 
@@ -430,11 +436,9 @@ static bool cb_environment(unsigned cmd, void *data) {
     }
 }
 
-static void cb_video_refresh(const void *data, unsigned width, unsigned height, size_t pitch) {
-    px_libretro_host_t *h = g_active_host;
-    if (!h || !data || width == 0 || height == 0) return;
-
-    size_t needed = (size_t)width * (size_t)height;
+static void present_frame(px_libretro_host_t *h, int format, const void *data,
+                          unsigned width, unsigned height, size_t pitch) {
+    size_t needed = (size_t)width * height;
     if (needed > h->fb_capacity_pixels) {
         uint32_t *nb = (uint32_t *)realloc(h->framebuffer, needed * sizeof(uint32_t));
         if (!nb) return;
@@ -443,7 +447,41 @@ static void cb_video_refresh(const void *data, unsigned width, unsigned height, 
     }
     h->fb_width = width;
     h->fb_height = height;
-    px_libretro_convert_pixels(h->pixel_format, data, width, height, pitch, h->framebuffer);
+    px_libretro_convert_pixels(format, data, width, height, pitch, h->framebuffer);
+}
+
+static void cb_video_refresh(const void *data, unsigned width, unsigned height, size_t pitch) {
+    px_libretro_host_t *h = g_active_host;
+    if (!h || !data || !width || !height || width > SIZE_MAX / sizeof(uint32_t) / height) return;
+    size_t row = (size_t)width * (h->pixel_format == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2);
+    if (pitch < row || pitch > SIZE_MAX / height) return;
+    h->pending_width = 0;
+
+    if (h->defer_video) {
+        /* A core may reuse its buffer immediately, and finish a batch with duplicate frames. */
+        size_t bytes = row * height;
+        if (bytes > h->pending_capacity) {
+            uint8_t *storage = realloc(h->pending_pixels, bytes);
+            if (storage) {
+                h->pending_pixels = storage;
+                h->pending_capacity = bytes;
+            }
+        }
+        if (h->pending_capacity >= bytes) {
+            if (row == pitch) {
+                memcpy(h->pending_pixels, data, bytes);
+            } else {
+                for (unsigned y = 0; y < height; ++y)
+                    memcpy(h->pending_pixels + y * row, (const uint8_t *)data + y * pitch, row);
+            }
+            h->pending_width = width;
+            h->pending_height = height;
+            h->pending_pitch = row;
+            h->pending_format = h->pixel_format;
+            return;
+        }
+    }
+    present_frame(h, h->pixel_format, data, width, height, pitch);
 }
 
 static void cb_audio_sample(int16_t left, int16_t right) {
@@ -572,6 +610,7 @@ void px_libretro_destroy(px_libretro_host_t *host) {
         dlclose(host->dl_handle);
         host->dl_handle = NULL;
     }
+    free(host->pending_pixels);
     free(host->framebuffer);
     free(host);
 }
@@ -777,10 +816,22 @@ void px_libretro_set_pointer(px_libretro_host_t *host, int16_t x, int16_t y, boo
 }
 
 void px_libretro_step_frame(px_libretro_host_t *host, px_ring_buffer_t *audio_ring) {
-    if (!host || !host->game_loaded || !host->fn_run) return;
-    host->active_audio_ring = audio_ring;
+    px_libretro_step_frames(host, 1, audio_ring);
+}
+
+void px_libretro_step_frames(px_libretro_host_t *host, unsigned count, px_ring_buffer_t *audio_ring) {
+    if (!host || !host->game_loaded || !host->fn_run || !count) return;
     g_active_host = host;
-    host->fn_run();
+    for (unsigned i = 0; i < count; ++i) {
+        host->defer_video = i != count - 1;
+        host->active_audio_ring = host->defer_video ? NULL : audio_ring;
+        host->fn_run();
+    }
+    if (host->pending_width) {
+        present_frame(host, host->pending_format, host->pending_pixels, host->pending_width,
+                      host->pending_height, host->pending_pitch);
+        host->pending_width = 0;
+    }
     g_active_host = NULL;
     host->active_audio_ring = NULL;
 }

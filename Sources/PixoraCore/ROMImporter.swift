@@ -50,7 +50,7 @@ public struct ROMImporter: Sendable {
     }
 
     /// Imports an array of file or folder URLs (handling security-scoped access automatically).
-    public func importURLs(_ urls: [URL]) async -> ImportSummary {
+    public func importURLs(_ urls: [URL], onFile: (@Sendable (String) async -> Void)? = nil) async -> ImportSummary {
         var summary = ImportSummary()
         do {
             try paths.ensureDirectoriesExist()
@@ -61,7 +61,7 @@ public struct ROMImporter: Sendable {
 
         let scoped = urls.filter { $0.startAccessingSecurityScopedResource() }
         defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
-        await importItems(urls, into: &summary)
+        await importItems(urls, into: &summary, onFile: onFile)
         return summary
     }
 
@@ -107,9 +107,11 @@ public struct ROMImporter: Sendable {
         return try await store.insertROM(entry, data: data)
     }
 
-    private func importItems(_ urls: [URL], into summary: inout ImportSummary, consume: Bool = false) async {
+    private func importItems(_ urls: [URL], into summary: inout ImportSummary, consume: Bool = false,
+                             onFile: (@Sendable (String) async -> Void)? = nil) async {
         let fm = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let extensions = ConsoleSystem.allSupportedExtensions
         var candidates = Set<URL>()
         for url in urls {
             do {
@@ -124,7 +126,7 @@ public struct ROMImporter: Sendable {
                     let values = try child.resourceValues(forKeys: keys)
                     guard values.isSymbolicLink != true, values.isRegularFile == true else { continue }
                     let ext = child.pathExtension.lowercased()
-                    if ConsoleSystem.allSupportedExtensions.contains(ext) || ext == "bin" {
+                    if extensions.contains(ext) || ext == "bin" {
                         candidates.insert(child.standardizedFileURL)
                     }
                 }
@@ -139,6 +141,7 @@ public struct ROMImporter: Sendable {
         var discFiles = Set<URL>()
         var complete = true
         for url in roots where !discFiles.contains(url) {
+            await onFile?(url.lastPathComponent)
             do {
                 let root = url.deletingLastPathComponent()
                 let base = root.resolvingSymlinksInPath().path + "/"
@@ -159,6 +162,7 @@ public struct ROMImporter: Sendable {
             }
         }
         for url in ordered where !discFiles.contains(url) && !DiscSet.isManifest(url.lastPathComponent) {
+            await onFile?(url.lastPathComponent)
             let failures = summary.failed.count
             let processed = summary.totalProcessed
             await importSingleFile(url, into: &summary)

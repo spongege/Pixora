@@ -82,6 +82,12 @@ public enum ROMCatalog {
         return match(system: game.system, data: data)
     }
 
+    public static func cheatCount(for edition: CatalogEdition) -> Int {
+        let count = query("SELECT COUNT(*) FROM assist WHERE system=? AND name=?",
+                          [edition.system.rawValue, edition.name]).first?.first
+        return count.flatMap(Int.init) ?? 0
+    }
+
     public static func cheats(for edition: CatalogEdition) -> [CatalogCheat] {
         query("SELECT label,code,format FROM assist WHERE system=? AND name=? ORDER BY label COLLATE NOCASE,code",
               [edition.system.rawValue, edition.name]).compactMap { row in

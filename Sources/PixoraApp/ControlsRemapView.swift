@@ -13,6 +13,7 @@ struct ControlsRemapView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var controllerManager: GameControllerManager
 
+    @State private var skinSystem: ConsoleSystem = .nes
     @State private var capturingRetroButton: RetroButton?
     @State private var capturingKeyboardButton: RetroButton?
     @State private var showSkinImporter: Bool = false
@@ -174,6 +175,14 @@ struct ControlsRemapView: View {
                     Label("Import Custom Skin (.pxskin / .json)...", systemImage: "paintbrush.pointed")
                 }
             }
+            Section("Per-Console Skins") {
+                Picker("Console", selection: $skinSystem) {
+                    ForEach(ConsoleSystem.allCases) { system in
+                        Text(system.displayName).tag(system)
+                    }
+                }
+                SkinProfilePickers(system: skinSystem)
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("Controllers & Skins")
@@ -186,6 +195,43 @@ struct ControlsRemapView: View {
                 coordinator.importCustomSkin(from: url)
             }
         }
+    }
+}
+
+struct SkinProfilePickers: View {
+    let system: ConsoleSystem
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var coordinator: AppCoordinator
+
+    var body: some View {
+        #if os(iOS)
+        picker("Portrait", display: .portrait)
+        picker("Landscape", display: .landscape)
+        #else
+        picker("Window Bezel", display: .desktop)
+        #endif
+    }
+
+    private func picker(_ label: String, display: SkinDisplay) -> some View {
+        let compatible = coordinator.customSkins.filter { $0.systemRawValue == nil || $0.systemRawValue == system.rawValue }
+        let selection = Binding<SkinChoice?>(
+            get: {
+                let choice = settings.skinChoice(for: system, display: display)
+                if case .custom(let id) = choice, !compatible.contains(where: { $0.id == id }) { return nil }
+                return choice
+            },
+            set: { settings.setSkinChoice($0, for: system, display: display) }
+        )
+        return Picker(label, selection: selection) {
+            Text("Use Global Skin").tag(SkinChoice?.none)
+            ForEach(ControllerSkinTheme.allCases) { theme in
+                Text(theme.displayName).tag(Optional(SkinChoice.builtIn(theme)))
+            }
+            ForEach(compatible) { skin in
+                Text(skin.name).tag(Optional(SkinChoice.custom(skin.id)))
+            }
+        }
+        .pickerStyle(.menu)
     }
 }
 

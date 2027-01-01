@@ -107,7 +107,9 @@ struct GameplayView: View {
 
     #if os(macOS)
     private var macGameplayLayout: some View {
-        VStack(spacing: 0) {
+        let system = activeGame?.system ?? .nes
+        let skin = settings.resolvedSkin(for: system, display: .desktop, installed: coordinator.customSkins)
+        return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button {
                     Task { await coordinator.exitGameplay() }
@@ -264,11 +266,10 @@ struct GameplayView: View {
                         session.setPointer(ptr)
                     } : nil
                 )
-                .padding(settings.controllerSkinTheme == .nightAtlas ? 12 : 0)
+                .padding(skin.theme == .minimalistGlass && skin.custom == nil ? 0 : 12)
                 .background {
-                    if settings.controllerSkinTheme == .nightAtlas, let system = activeGame?.system {
-                        AtlasArtwork(system: system)
-                    }
+                    DesktopBezel(system: system, theme: skin.theme, custom: skin.custom,
+                                 imageURL: skin.custom.flatMap { coordinator.skinManager.backgroundImageURL(for: $0) })
                 }
             }
         }
@@ -311,7 +312,9 @@ struct GameplayView: View {
                 ? min(settings.virtualPadOpacity, 0.16)
                 : settings.virtualPadOpacity
 
-            let customSkin = coordinator.activeCustomSkin(for: system)
+            let skin = settings.resolvedSkin(for: system, display: isLandscape ? .landscape : .portrait,
+                                             installed: coordinator.customSkins)
+            let customSkin = skin.custom
             let customBGURL = customSkin.flatMap { coordinator.skinManager.backgroundImageURL(for: $0) }
 
             if isLandscape {
@@ -329,7 +332,7 @@ struct GameplayView: View {
 
                     VirtualHandheldPad(
                         system: system,
-                        skinTheme: settings.controllerSkinTheme,
+                        skinTheme: skin.theme,
                         customSkin: customSkin,
                         customBackgroundImageURL: customBGURL,
                         isLandscapeOverlay: true,
@@ -442,7 +445,7 @@ struct GameplayView: View {
                     // Authentic Per-Console Multi-Touch Handheld Deck
                     VirtualHandheldPad(
                         system: system,
-                        skinTheme: settings.controllerSkinTheme,
+                        skinTheme: skin.theme,
                         customSkin: customSkin,
                         customBackgroundImageURL: customBGURL,
                         isLandscapeOverlay: false,
@@ -511,10 +514,10 @@ struct GameplayView: View {
 
     private var performanceHUD: some View {
         HStack(spacing: 8) {
-            Text(String(format: "%.1f FPS", session.telemetry.fps))
+            Text(String(format: "%.1f Hz", session.telemetry.fps))
             Text(String(format: "%.1fms", session.telemetry.frameTimeMs))
             if session.isFastForwarding {
-                Text("\(settings.fastForwardMultiplier)x")
+                Text(String(format: "%.0f emu FPS", session.telemetry.emulatedFPS))
                     .foregroundStyle(PixoraTheme.accentAmber)
             }
             if controllerManager.hasHardwareController {
@@ -823,6 +826,7 @@ private struct HandheldPauseOverlay: View {
 
     private var displayAudioPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let game { SkinProfilePickers(system: game.system) }
             Picker("Filter", selection: $settings.videoFilter) {
                 ForEach(VideoFilter.allCases) { f in Text(f.displayName).tag(f) }
             }

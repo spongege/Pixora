@@ -191,6 +191,9 @@ struct MacLibraryView: View {
             PixoraTheme.canvasBackground.ignoresSafeArea()
 
             VStack(spacing: 0) {
+                if let activity = coordinator.importActivity {
+                    ProgressView(activity).controlSize(.small).padding(8)
+                }
                 if let banner = coordinator.importBannerMessage {
                     ImportResultView(message: banner)
                 }
@@ -403,6 +406,7 @@ private struct IOSLibraryTab: View {
     @EnvironmentObject private var coordinator: AppCoordinator
     @EnvironmentObject private var settings: AppSettings
 
+    @State private var selectFolder = false
     @State private var selectedSystem: ConsoleSystem? = nil
     @State private var selectedCollection: String? = nil
     @State private var favoritesOnly: Bool = false
@@ -451,6 +455,9 @@ private struct IOSLibraryTab: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        if let activity = coordinator.importActivity {
+                            ProgressView(activity).controlSize(.small).padding(.horizontal)
+                        }
                         if let banner = coordinator.importBannerMessage {
                             ImportResultView(message: banner).padding(.horizontal)
                         }
@@ -472,7 +479,8 @@ private struct IOSLibraryTab: View {
                         if filteredGames.isEmpty {
                             EmptyLibraryView(
                                 isFiltered: !searchText.isEmpty || selectedSystem != nil || selectedCollection != nil || favoritesOnly,
-                                onImportTap: { showImporter = true },
+                                onImportTap: { selectFolder = false; showImporter = true },
+                                onFolderTap: { selectFolder = true; showImporter = true },
                                 onWiFiTap: { showWiFiImport = true }
                             )
                             .padding(.top, 24)
@@ -594,17 +602,20 @@ private struct IOSLibraryTab: View {
                         Button { showWiFiImport = true } label: {
                             Image(systemName: "wifi")
                         }
-                        Button { showImporter = true } label: {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.title3)
+                        Menu {
+                            Button("Import Files") { selectFolder = false; showImporter = true }
+                            Button("Import a Folder") { selectFolder = true; showImporter = true }
+                        } label: {
+                            Image(systemName: "plus.circle.fill").font(.title3)
                         }
+                        .accessibilityLabel("Import games")
                     }
                 }
             }
             .fileImporter(
                 isPresented: $showImporter,
-                allowedContentTypes: romImportContentTypes,
-                allowsMultipleSelection: true
+                allowedContentTypes: selectFolder ? [.folder] : romImportContentTypes,
+                allowsMultipleSelection: !selectFolder
             ) { result in
                 if case .success(let urls) = result {
                     Task { await coordinator.importURLs(urls) }
@@ -933,6 +944,7 @@ private struct GameCardView: View {
 private struct EmptyLibraryView: View {
     let isFiltered: Bool
     let onImportTap: () -> Void
+    var onFolderTap: (() -> Void)? = nil
     let onWiFiTap: () -> Void
 
     var body: some View {
@@ -954,6 +966,9 @@ private struct EmptyLibraryView: View {
                 .frame(maxWidth: 400)
 
             if !isFiltered {
+                if let onFolderTap {
+                    Button(action: onFolderTap) { Label("Import a Folder", systemImage: "folder") }
+                }
                 HStack(spacing: 12) {
                     Button(action: onImportTap) {
                         Label("Import Files", systemImage: "plus.circle.fill")

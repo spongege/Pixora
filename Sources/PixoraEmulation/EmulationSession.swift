@@ -21,6 +21,7 @@ public enum SessionState: Equatable, Sendable {
 public struct PerformanceTelemetry: Sendable, Equatable {
     public var fps: Double = 0
     public var frameTimeMs: Double = 0
+    public var emulatedFPS: Double = 0
     public var audioBufferPercent: Int = 0
     public var rewindSecondsAvailable: Double = 0
 
@@ -570,6 +571,7 @@ public final class EmulationSession: ObservableObject {
 
             var nextFrameTime = RealTimeClock.nowSeconds
             var framesSinceTelemetry = 0
+            var emulatedSinceTelemetry = 0
             var telemetryStart = nextFrameTime
             var totalWorkSeconds = 0.0
             var frameCounter: UInt64 = 0
@@ -584,6 +586,7 @@ public final class EmulationSession: ObservableObject {
                     nextFrameTime = RealTimeClock.nowSeconds
                     telemetryStart = nextFrameTime
                     framesSinceTelemetry = 0
+                    emulatedSinceTelemetry = 0
                     totalWorkSeconds = 0
                     continue
                 }
@@ -608,10 +611,8 @@ public final class EmulationSession: ObservableObject {
                         activeCore.setPointer(inputs.pointer)
 
                         let steps = lc.ff
-                        for stepIdx in 0..<steps {
-                            let passRing = (steps == 1 || stepIdx == steps - 1) ? ringPtr : nil
-                            activeCore.stepFrame(audioRing: passRing)
-                        }
+                        activeCore.stepFrames(steps, audioRing: ringPtr)
+                        emulatedSinceTelemetry += steps
 
                         activeCore.withFramebuffer { ptr, w, h in
                             frameExchange.publish(source: ptr, width: w, height: h, aspectRatio: activeCore.aspectRatio)
@@ -650,6 +651,7 @@ public final class EmulationSession: ObservableObject {
 
                     var snapshot = PerformanceTelemetry()
                     snapshot.fps = fps
+                    snapshot.emulatedFPS = Double(emulatedSinceTelemetry) / telemetryElapsed
                     snapshot.frameTimeMs = avgMs
                     snapshot.audioBufferPercent = audioPct
                     snapshot.rewindSecondsAvailable = rewindSecs
@@ -659,6 +661,7 @@ public final class EmulationSession: ObservableObject {
                     }
                     telemetryStart = workEnd
                     framesSinceTelemetry = 0
+                    emulatedSinceTelemetry = 0
                     totalWorkSeconds = 0
                 }
 

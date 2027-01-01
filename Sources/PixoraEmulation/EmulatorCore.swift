@@ -123,6 +123,7 @@ public protocol EmulatorCore: AnyObject {
     var discs: (count: Int, index: Int) { get }
     func selectDisc(_ index: Int) -> Bool
     func stepFrame(audioRing: OpaquePointer?)
+    func stepFrames(_ count: Int, audioRing: OpaquePointer?)
 
     /// Zero-copy read access to the core's latest BGRA8888 framebuffer.
     func withFramebuffer(_ body: (UnsafePointer<UInt32>, Int, Int) -> Void)
@@ -143,6 +144,13 @@ public protocol EmulatorCore: AnyObject {
 }
 
 public extension EmulatorCore {
+    func stepFrames(_ count: Int, audioRing: OpaquePointer?) {
+        guard count > 0 else { return }
+        for i in 0..<count {
+            stepFrame(audioRing: i == count - 1 ? audioRing : nil)
+        }
+    }
+
     func setAnalog(_ state: AnalogStickState, player: Int) {}
     func setPointer(_ state: TouchPointerState) {}
     var discs: (count: Int, index: Int) { (0, 0) }

@@ -140,7 +140,15 @@ void retro_run(void) {
 
     uint16_t color = a_pressed ? 0xF800u : 0x07E0u; /* Red when A pressed, Green otherwise */
     for (int i = 0; i < 16 * 16; ++i) g_fb[i] = color;
-    if (g_video) g_video(g_fb, 16, 16, 16 * sizeof(uint16_t));
+    /* With Select held, submit a padded row then a duplicate and reuse the source immediately. */
+    bool duplicates = g_input_state && g_input_state(0, 1, 0, 2);
+    if (duplicates) {
+        g_fb[0] = (uint16_t)(g_frame_counter & 31);
+        if (g_video) g_video((g_frame_counter % 2) ? g_fb : NULL, 15, 16, 16 * sizeof(uint16_t));
+        memset(g_fb, 0, sizeof(g_fb));
+    } else if (g_video) {
+        g_video(g_fb, 16, 16, 16 * sizeof(uint16_t));
+    }
 
     int16_t pcm[32 * 2];
     for (int i = 0; i < 32; ++i) {

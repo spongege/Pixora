@@ -43,3 +43,38 @@ struct AtlasArtwork: View {
         .allowsHitTesting(false)
     }
 }
+
+#if os(macOS)
+struct DesktopBezel: View {
+    let system: ConsoleSystem
+    let theme: ControllerSkinTheme
+    let custom: CustomSkinDescriptor?
+    let imageURL: URL?
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            if let custom {
+                let hex = custom.deckHex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                let rgb = UInt32(hex, radix: 16) ?? 0x161A22
+                Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255,
+                      blue: Double(rgb & 255) / 255)
+                if let image { Image(nsImage: image).resizable() }
+            } else {
+                switch theme {
+                case .nightAtlas: AtlasArtwork(system: system)
+                case .classicHardware: PixoraTheme.accent(for: system).opacity(0.45)
+                case .midnightStealth: PixoraTheme.surfaceCard
+                case .translucentRetro:
+                    LinearGradient(colors: [PixoraTheme.accent(for: system), PixoraTheme.bezelDark],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                case .minimalistGlass: Color.clear
+                }
+            }
+        }
+        .task(id: imageURL) { image = imageURL.flatMap { NSImage(contentsOf: $0) } }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+#endif

@@ -51,6 +51,9 @@ void px_libretro_set_analog(px_libretro_host_t *host, int player, int16_t lx, in
 void px_libretro_set_pointer(px_libretro_host_t *host, int16_t x, int16_t y, bool pressed);
 void px_libretro_step_frame(px_libretro_host_t *host, px_ring_buffer_t *audio_ring);
 
+/* Advance every emulated frame, presenting the latest image and only the final step's audio. */
+void px_libretro_step_frames(px_libretro_host_t *host, unsigned count, px_ring_buffer_t *audio_ring);
+
 const uint32_t *px_libretro_framebuffer(const px_libretro_host_t *host, uint32_t *out_width, uint32_t *out_height);
 void px_libretro_get_info(const px_libretro_host_t *host, px_libretro_info_t *out_info);
 

@@ -108,11 +108,13 @@ private struct ImportGameRow: View {
             }
         }
         .task(id: game.id) {
+            count = 0
+            editionName = nil
             hasSave = await coordinator.saveManager.latestSaveState(for: game.id) != nil
             if let id = game.catalogFingerprint, let edition = ROMCatalog.edition(system: game.system, fingerprint: id) {
                 editionName = String(edition.name.dropFirst(edition.title.count)).trimmingCharacters(in: .whitespaces)
                 if editionName?.isEmpty == true { editionName = nil }
-                count = ROMCatalog.cheats(for: edition).count
+                count = ROMCatalog.cheatCount(for: edition)
             }
         }
     }

@@ -107,7 +107,7 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Pixora $GITHUB_REF_NAME" \
-              --notes "Night Atlas ships 13 original system skins and an offline edition and cheat catalog. Choose the macOS ZIP for your chip (macOS 14+, ad-hoc signed). The iPhone IPA requires signing with your own provisioning profile (iOS 17+). Import your own games."
+              --notes "Set a skin per console and display, import a folder from iPhone Files, and see emulated FPS during fast-forward. Intermediate video frames are batched while preserving duplicate frames. Choose the macOS ZIP for your chip (macOS 14+, ad-hoc signed). The iPhone IPA requires signing with your own provisioning profile (iOS 17+). Import your own games."
           fi
           if [[ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" == true ]]; then
             gh release upload "$GITHUB_REF_NAME" Pixora-macOS-*.zip Pixora-iOS-unsigned.ipa SHA256SUMS.txt --clobber

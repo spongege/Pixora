@@ -1,6 +1,15 @@
 import Foundation
 import Combine
 
+public enum SkinDisplay: String, Sendable {
+    case portrait, landscape, desktop
+}
+
+public enum SkinChoice: Hashable, Codable, Sendable {
+    case builtIn(ControllerSkinTheme)
+    case custom(String)
+}
+
 /// Persistent user preferences shared across macOS and iPhone.
 @MainActor
 public final class AppSettings: ObservableObject {
@@ -23,6 +32,7 @@ public final class AppSettings: ObservableObject {
         static let virtualPadOpacity = "pixora.virtualPadOpacity"
         static let virtualPadScale = "pixora.virtualPadScale"
         static let controllerSkinTheme = "pixora.controllerSkinTheme"
+        static let skinOverrides = "pixora.skinOverrides"
         static let activeCustomSkinID = "pixora.activeCustomSkinID"
         static let syncFolderBookmark = "pixora.syncFolderBookmark"
         static let syncFolderDisplayName = "pixora.syncFolderDisplayName"
@@ -109,6 +119,34 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(activeCustomSkinID, forKey: Keys.activeCustomSkinID) }
     }
 
+    @Published private var skinOverrides: [String: SkinChoice] {
+        didSet { defaults.set(try? JSONEncoder().encode(skinOverrides), forKey: Keys.skinOverrides) }
+    }
+
+    public func skinChoice(for system: ConsoleSystem, display: SkinDisplay) -> SkinChoice? {
+        skinOverrides["\(system.rawValue).\(display.rawValue)"]
+    }
+
+    public func setSkinChoice(_ choice: SkinChoice?, for system: ConsoleSystem, display: SkinDisplay) {
+        skinOverrides["\(system.rawValue).\(display.rawValue)"] = choice
+    }
+
+    public func resolvedSkin(for system: ConsoleSystem, display: SkinDisplay, installed: [CustomSkinDescriptor])
+        -> (theme: ControllerSkinTheme, custom: CustomSkinDescriptor?) {
+        func installedSkin(_ id: String?) -> CustomSkinDescriptor? {
+            installed.first { $0.id == id && ($0.systemRawValue == nil || $0.systemRawValue == system.rawValue) }
+        }
+        switch skinChoice(for: system, display: display) {
+        case .builtIn(let theme):
+            return (theme, nil)
+        case .custom(let id):
+            if let skin = installedSkin(id) { return (controllerSkinTheme, skin) }
+        case nil:
+            break
+        }
+        return (controllerSkinTheme, installedSkin(activeCustomSkinID))
+    }
+
     @Published public var syncFolderBookmark: Data? {
         didSet { defaults.set(syncFolderBookmark, forKey: Keys.syncFolderBookmark) }
     }
@@ -168,6 +206,9 @@ public final class AppSettings: ObservableObject {
         let skinRaw = defaults.string(forKey: Keys.controllerSkinTheme) ?? ControllerSkinTheme.nightAtlas.rawValue
         self.controllerSkinTheme = ControllerSkinTheme(rawValue: skinRaw) ?? .nightAtlas
         self.activeCustomSkinID = defaults.string(forKey: Keys.activeCustomSkinID)
+        self.skinOverrides = defaults.data(forKey: Keys.skinOverrides).flatMap {
+            try? JSONDecoder().decode([String: SkinChoice].self, from: $0)
+        } ?? [:]
         self.syncFolderBookmark = defaults.data(forKey: Keys.syncFolderBookmark)
         self.syncFolderDisplayName = defaults.string(forKey: Keys.syncFolderDisplayName)
         self.autoSyncOnLaunch = defaults.object(forKey: Keys.autoSyncOnLaunch) != nil ? defaults.bool(forKey: Keys.autoSyncOnLaunch) : false

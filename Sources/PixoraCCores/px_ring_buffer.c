@@ -108,6 +108,14 @@ size_t px_ring_read_int16(px_ring_buffer_t *rb, int16_t *out_stereo, size_t fram
     return to_read;
 }
 
+static void read_planar_span(const int16_t *samples, float *left, float *right,
+                             size_t frames, float scale) {
+    for (size_t i = 0; i < frames; ++i) {
+        left[i] = samples[2 * i] * scale;
+        right[i] = samples[2 * i + 1] * scale;
+    }
+}
+
 size_t px_ring_read_float_planar(
     px_ring_buffer_t *rb,
     float *out_left,
@@ -122,14 +130,15 @@ size_t px_ring_read_float_planar(
     size_t to_read = frames < avail ? frames : avail;
 
     const float scale = (1.0f / 32768.0f) * gain;
-    for (size_t i = 0; i < to_read; ++i) {
-        size_t pos = ((t + i) & rb->mask) * 2;
-        out_left[i]  = (float)rb->data[pos] * scale;
-        out_right[i] = (float)rb->data[pos + 1] * scale;
-    }
-    for (size_t i = to_read; i < frames; ++i) {
-        out_left[i]  = 0.0f;
-        out_right[i] = 0.0f;
+    size_t start = t & rb->mask;
+    size_t first = rb->capacity - start;
+    if (first > to_read) first = to_read;
+    read_planar_span(rb->data + 2 * start, out_left, out_right, first, scale);
+    if (to_read > first)
+        read_planar_span(rb->data, out_left + first, out_right + first, to_read - first, scale);
+    if (frames > to_read) {
+        memset(out_left + to_read, 0, (frames - to_read) * sizeof(float));
+        memset(out_right + to_read, 0, (frames - to_read) * sizeof(float));
     }
 
     atomic_store_explicit(&rb->tail, t + to_read, memory_order_release);

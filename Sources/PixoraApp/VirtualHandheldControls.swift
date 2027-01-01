@@ -278,6 +278,11 @@ struct VirtualHandheldPad: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: HandheldTouchCanvasView, context: Context) {
+        let layoutChanged = uiView.system != system || uiView.skinTheme != skinTheme ||
+            uiView.customSkin != customSkin || uiView.isLandscapeOverlay != isLandscapeOverlay ||
+            uiView.padScale != CGFloat(scale)
+        let appearanceChanged = uiView.padOpacity != CGFloat(opacity) || uiView.backgroundURL != customBackgroundImageURL ||
+            uiView.sustainedButtons != sustainedButtons || uiView.turboButtons != turboButtons
         uiView.system = system
         uiView.skinTheme = skinTheme
         uiView.customSkin = customSkin
@@ -290,8 +295,8 @@ struct VirtualHandheldPad: UIViewRepresentable {
         uiView.turboButtons = turboButtons
         uiView.onStateChanged = onStateChanged
         uiView.onAnalogChanged = onAnalogChanged
-        uiView.setNeedsLayout()
-        uiView.setNeedsDisplay()
+        if layoutChanged { uiView.setNeedsLayout() }
+        if appearanceChanged { uiView.setNeedsDisplay() }
     }
 }
 
