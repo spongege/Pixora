@@ -162,6 +162,7 @@ public struct GameOverrides: Codable, Sendable, Hashable {
 /// Built-in switchable virtual handheld controller skin themes for iPhone.
 public enum ControllerSkinTheme: String, CaseIterable, Codable, Identifiable, Sendable {
     case nightAtlas
+    case relayWorks
     case classicHardware
     case midnightStealth
     case translucentRetro
@@ -172,6 +173,7 @@ public enum ControllerSkinTheme: String, CaseIterable, Codable, Identifiable, Se
     public var displayName: String {
         switch self {
         case .nightAtlas:       return "Night Atlas"
+        case .relayWorks:       return "Relay Works"
         case .classicHardware:  return "Original Console"
         case .midnightStealth:  return "Midnight Stealth"
         case .translucentRetro: return "Atomic Translucent"

@@ -65,7 +65,7 @@ final class AppCoordinator: ObservableObject {
         let cheatStore = CheatStore(paths: paths)
         let artworkService = ArtworkService(store: store)
         let skinManager = SkinManager(paths: paths)
-        let syncManager = LibrarySyncManager(paths: paths)
+        let syncManager = LibrarySyncManager(paths: paths, saveManager: saveManager)
         let importer = ROMImporter(paths: paths, store: store)
         let wifiServer = WiFiImportServer(importer: importer)
         let registry = CoreRegistry(paths: paths)
@@ -302,7 +302,7 @@ final class AppCoordinator: ObservableObject {
         importBannerMessage = count > 0 ? "Downloaded cover art for \(count) game(s)" : "All matching covers are already up to date"
     }
 
-    func launchGame(_ game: GameEntry, resumeRecord: SaveStateRecord? = nil) async {
+    func launchGame(_ game: GameEntry, resumeRecord: SaveStateRecord? = nil, batteryVersion: SaveVersion? = nil) async {
         guard !changingGame else { return }
         changingGame = true
         defer { changingGame = false }
@@ -313,7 +313,7 @@ final class AppCoordinator: ObservableObject {
         do {
             audioEngine.stop()
             inputAggregator.resetAll()
-            try await session.loadAndStart(game: game, resumeRecord: resumeRecord)
+            try await session.loadAndStart(game: game, resumeRecord: resumeRecord, batteryVersion: batteryVersion)
             audioEngine.configureAudioBehavior(
                 respectSilentSwitch: settings.respectSilentSwitch,
                 mixWithBackgroundAudio: settings.mixWithBackgroundAudio
@@ -384,14 +384,14 @@ final class AppCoordinator: ObservableObject {
     }
 
     func runSyncNow() async {
-        guard let bm = settings.syncFolderBookmark,
+        guard !isSyncing, let bm = settings.syncFolderBookmark,
               let url = LibrarySyncManager.resolveBookmark(bm) else {
             return
         }
         isSyncing = true
         defer { isSyncing = false }
         do {
-            let report = try await syncManager.sync(with: url, includeROMs: settings.syncIncludeROMs)
+            let report = try await syncManager.sync(with: url, includeROMs: settings.syncIncludeROMs, games: games)
             lastSyncReport = report
             importBannerMessage = report.summaryText
             await refreshLibrary()

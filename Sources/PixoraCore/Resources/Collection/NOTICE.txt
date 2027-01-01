@@ -6,4 +6,4 @@ Archive SHA-256: 1f5ab9ab994baf7c05db73c6de290cee61ec1bfdfae8baa5d9248ef160ef2f7
 
 Pixora joins exact system and edition names, filters single-player effects and native code formats, removes duplicate codes, and indexes the results by cartridge fingerprint. To regenerate, place the DAT files listed in scripts/build-catalog.py in a directory as <system>.dat alongside cheats.zip and run the script with that directory and a new SQLite output path.
 
-The Night Atlas illustrations in Skins are original Pixora artwork.
+The Night Atlas and Relay Works illustrations in Skins are original Pixora artwork.

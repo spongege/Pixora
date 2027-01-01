@@ -180,7 +180,11 @@ public final class EmulationSession: ObservableObject {
 
     // MARK: - Lifecycle
 
-    public func loadAndStart(game: GameEntry, resumeRecord: SaveStateRecord? = nil) async throws {
+    public func loadAndStart(game: GameEntry, resumeRecord: SaveStateRecord? = nil,
+                             batteryVersion: SaveVersion? = nil) async throws {
+        let restoredBattery: Data?
+        if let batteryVersion { restoredBattery = try await saveManager.batteryData(from: batteryVersion, for: game) }
+        else { restoredBattery = nil }
         await stop(autoSave: activeGame != nil && settings.autoSaveOnExit)
 
         let romURL = paths.romURL(for: game)
@@ -203,14 +207,20 @@ public final class EmulationSession: ObservableObject {
         try newCore.loadROM(url: romURL, data: romData)
 
         // Restore in-game Battery RAM (.sav) and active Cheat Codes before starting
-        if let sram = await saveManager.loadBatterySave(for: game) {
+        if let restoredBattery {
+            guard newCore.exportBatteryRAM()?.count == restoredBattery.count else {
+                throw EmulationError.stateLoadFailed("This core uses a different cartridge save size.")
+            }
+            newCore.importBatteryRAM(restoredBattery)
+            try await saveManager.saveBatterySave(restoredBattery, for: game)
+        } else if let sram = await saveManager.loadBatterySave(for: game) {
             newCore.importBatteryRAM(sram)
         }
         let autoLoad = game.overrides?.autoLoadOnLaunch ?? settings.autoLoadOnLaunch
         let candidates: [SaveStateRecord]
         if let resumeRecord {
             candidates = [resumeRecord]
-        } else if autoLoad {
+        } else if autoLoad && restoredBattery == nil {
             let compatible = await saveManager.listSaveStates(for: game.id).filter { $0.coreID == newCore.coreID }
             candidates = compatible.filter(\.isAutoSave) + compatible.filter { !$0.isAutoSave }
         } else {

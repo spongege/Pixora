@@ -26,8 +26,11 @@ public struct SyncReport: Sendable, Equatable {
 public actor LibrarySyncManager {
     private let paths: PixoraPaths
 
-    public init(paths: PixoraPaths) {
+    private let saveManager: SaveManager
+
+    public init(paths: PixoraPaths, saveManager: SaveManager? = nil) {
         self.paths = paths
+        self.saveManager = saveManager ?? SaveManager(paths: paths)
     }
 
     /// Creates a persistent security-scoped bookmark for a user-selected iCloud Drive / shared folder.
@@ -53,7 +56,7 @@ public actor LibrarySyncManager {
 
     /// Bidirectionally syncs Battery Saves, Save States, Cheats, Artwork, and optionally ROMs
     /// using newest-modification-date conflict resolution with automatic `.bak` protection on `.sav` overwrites.
-    public func sync(with remoteRoot: URL, includeROMs: Bool = false) throws -> SyncReport {
+    public func sync(with remoteRoot: URL, includeROMs: Bool = false, games: [GameEntry]? = nil) async throws -> SyncReport {
         let scoped = remoteRoot.startAccessingSecurityScopedResource()
         defer { if scoped { remoteRoot.stopAccessingSecurityScopedResource() } }
 
@@ -63,10 +66,18 @@ public actor LibrarySyncManager {
             try fm.createDirectory(at: remoteRoot, withIntermediateDirectories: true)
         }
 
-        var report = SyncReport()
+        let library: [GameEntry]
+        if let games { library = games }
+        else { library = try await LibraryStore(paths: paths).load() }
+        let local = paths
+        let remote = PixoraPaths(rootURL: remoteRoot)
+        var report = try await saveManager.syncSaveFiles(with: remote, games: library) { report in
+            Self.syncDirectoryTree(localDir: local.batterySavesDirectory, remoteDir: remote.batterySavesDirectory,
+                                   report: &report, saveFiles: true)
+            Self.syncDirectoryTree(localDir: local.saveStatesDirectory, remoteDir: remote.saveStatesDirectory,
+                                   report: &report, saveFiles: true)
+        }
         var subpaths = [
-            "Saves/Battery",
-            "Saves/States",
             "Library/Cheats",
             "Artwork",
             "Skins"
@@ -78,7 +89,7 @@ public actor LibrarySyncManager {
         for rel in subpaths {
             let localDir = paths.rootURL.appendingPathComponent(rel, isDirectory: true)
             let remoteDir = remoteRoot.appendingPathComponent(rel, isDirectory: true)
-            syncDirectoryTree(localDir: localDir, remoteDir: remoteDir, report: &report)
+            Self.syncDirectoryTree(localDir: localDir, remoteDir: remoteDir, report: &report)
         }
         return report
     }
@@ -103,7 +114,7 @@ public actor LibrarySyncManager {
         return dest
     }
 
-    private func syncDirectoryTree(localDir: URL, remoteDir: URL, report: inout SyncReport) {
+    private static func syncDirectoryTree(localDir: URL, remoteDir: URL, report: inout SyncReport, saveFiles: Bool = false) {
         let fm = FileManager.default
         try? fm.createDirectory(at: localDir, withIntermediateDirectories: true)
         try? fm.createDirectory(at: remoteDir, withIntermediateDirectories: true)
@@ -112,7 +123,13 @@ public actor LibrarySyncManager {
         let remoteFiles = collectRelativeFiles(under: remoteDir)
         let allKeys = Set(localFiles.keys).union(remoteFiles.keys)
 
-        for relPath in allKeys {
+        // Publish indexes only after the referenced state and thumbnail files have arrived.
+        let ordered = allKeys.sorted { lhs, rhs in
+            if lhs.hasSuffix("/states.json") != rhs.hasSuffix("/states.json") { return rhs.hasSuffix("/states.json") }
+            return lhs < rhs
+        }
+        for relPath in ordered {
+            if relPath.hasSuffix("/states.json") && !report.errors.isEmpty { continue }
             // Skip transient backup files
             if relPath.hasSuffix(".bak") { continue }
 
@@ -138,7 +155,18 @@ public actor LibrarySyncManager {
 
             case let (l?, r?):
                 let diff = l.modDate.timeIntervalSince(r.modDate)
-                if abs(diff) <= 1.5 && l.size == r.size {
+                if saveFiles && (relPath.hasSuffix(".sav") || relPath.hasSuffix("/states.json")) {
+                    do {
+                        let lhs = try Data(contentsOf: lURL, options: .mappedIfSafe)
+                        let rhs = try Data(contentsOf: rURL, options: .mappedIfSafe)
+                        if lhs == rhs { report.skippedUnchanged += 1; continue }
+                        let upload = diff == 0 ? lhs.lexicographicallyPrecedes(rhs) : diff > 0
+                        let ok = copyFileAtomically(from: upload ? lURL : rURL, to: upload ? rURL : lURL,
+                                                    modDate: upload ? l.modDate : r.modDate, backupDest: relPath.hasSuffix(".sav"))
+                        if !ok { report.errors.append("Failed to sync \(relPath)") }
+                        else if upload { report.uploadedFiles += 1 } else { report.downloadedFiles += 1 }
+                    } catch { report.errors.append("\(relPath): \(error.localizedDescription)") }
+                } else if abs(diff) <= 1.5 && l.size == r.size {
                     report.skippedUnchanged += 1
                 } else if diff > 1.5 {
                     if copyFileAtomically(from: lURL, to: rURL, modDate: l.modDate, backupDest: relPath.hasSuffix(".sav")) {
@@ -167,7 +195,7 @@ public actor LibrarySyncManager {
         let modDate: Date
     }
 
-    private func collectRelativeFiles(under root: URL) -> [String: FileMeta] {
+    private static func collectRelativeFiles(under root: URL) -> [String: FileMeta] {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(
             at: root,
@@ -196,7 +224,7 @@ public actor LibrarySyncManager {
         return map
     }
 
-    private func copyFileAtomically(from src: URL, to dst: URL, modDate: Date, backupDest: Bool) -> Bool {
+    private static func copyFileAtomically(from src: URL, to dst: URL, modDate: Date, backupDest: Bool) -> Bool {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)

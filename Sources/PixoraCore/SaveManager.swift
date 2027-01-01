@@ -30,7 +30,7 @@ public enum SaveManagerError: Error, LocalizedError, Sendable {
     }
 }
 
-private struct SaveStateEnvelopeMeta: Codable {
+struct SaveStateEnvelopeMeta: Codable {
     let systemID: String
     let coreID: String
     let romSHA256: String
@@ -44,7 +44,7 @@ public actor SaveManager {
     private static let envelopeVersion: UInt32 = 1
     private static let flagCompressed: UInt32 = 1 << 0
 
-    private let paths: PixoraPaths
+    let paths: PixoraPaths
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
@@ -88,6 +88,9 @@ public actor SaveManager {
         if fm.fileExists(atPath: url.path) {
             let previous = try Data(contentsOf: url)
             guard previous != data else { return }
+            try archiveBatteryFile(url.appendingPathExtension("bak"), game: game)
+            try archiveBatteryFile(url, game: game)
+            try SaveHistory(paths: paths).prune(game)
             try previous.write(to: url.appendingPathExtension("bak"), options: .atomic)
         }
         try data.write(to: url, options: .atomic)
@@ -104,6 +107,9 @@ public actor SaveManager {
         let url = paths.batterySaveURL(for: game)
         let fm = FileManager.default
         if fm.fileExists(atPath: url.path) {
+            try archiveBatteryFile(url.appendingPathExtension("bak"), game: game)
+            try archiveBatteryFile(url, game: game)
+            try SaveHistory(paths: paths).prune(game)
             try fm.removeItem(at: url)
         }
     }
@@ -239,6 +245,10 @@ public actor SaveManager {
             sizeBytes: Int64(envelopeData.count)
         )
 
+        for old in retired {
+            try archiveState(old, game: game, source: paths)
+        }
+        if !retired.isEmpty { try SaveHistory(paths: paths).prune(game) }
         records.insert(record, at: 0)
         try persistStateIndex(records, for: game.id)
         published = true
@@ -288,18 +298,33 @@ public actor SaveManager {
         return records[idx]
     }
 
-    public func deleteState(_ record: SaveStateRecord) throws {
+    func envelopeHeader(at url: URL) throws -> SaveStateEnvelopeMeta {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let prefix = [UInt8](try file.read(upToCount: 16) ?? Data())
+        guard prefix.count == 16, Array(prefix.prefix(4)) == Self.envelopeMagic,
+              readUInt32LE(prefix, 4) == Self.envelopeVersion else { throw SaveManagerError.invalidStateEnvelope }
+        let length = Int(readUInt32LE(prefix, 12))
+        guard (1...65536).contains(length), let bytes = try file.read(upToCount: length), bytes.count == length
+        else { throw SaveManagerError.invalidStateEnvelope }
+        return try decoder.decode(SaveStateEnvelopeMeta.self, from: bytes)
+    }
+
+    public func deleteState(_ record: SaveStateRecord, for game: GameEntry? = nil) throws {
         var records = listSaveStates(for: record.gameID)
-        if let existing = records.first(where: { $0.id == record.id }), existing.isLocked {
-            throw SaveManagerError.stateIsLocked
-        }
-        records.removeAll { $0.id == record.id }
-        let fm = FileManager.default
-        try? fm.removeItem(at: stateFileURL(for: record))
-        if let thumbURL = thumbnailURL(for: record) {
-            try? fm.removeItem(at: thumbURL)
-        }
-        try persistStateIndex(records, for: record.gameID)
+        guard let current = records.first(where: { $0.id == record.id }) else { return }
+        guard !current.isLocked else { throw SaveManagerError.stateIsLocked }
+        let source = stateFileURL(for: current)
+        let meta = try envelopeHeader(at: source)
+        guard let system = ConsoleSystem(rawValue: meta.systemID) else { throw HistoryError.invalidVersion }
+        let owner = game ?? GameEntry(id: record.gameID, title: "", system: system, romRelativePath: "",
+                                       originalFileName: "", sha256: meta.romSHA256, fileSizeBytes: 0)
+        try archiveState(current, game: owner, source: paths)
+        try SaveHistory(paths: paths).prune(owner)
+        records.removeAll { $0.id == current.id }
+        try persistStateIndex(records, for: current.gameID)
+        try? FileManager.default.removeItem(at: source)
+        if let thumb = thumbnailURL(for: current) { try? FileManager.default.removeItem(at: thumb) }
     }
 
     /// Returns the next unused manual slot number (starting at 1).
@@ -374,7 +399,7 @@ public actor SaveManager {
         return out
     }
 
-    private func unpackEnvelope(_ data: Data) throws -> (SaveStateEnvelopeMeta, Data) {
+    func unpackEnvelope(_ data: Data) throws -> (SaveStateEnvelopeMeta, Data) {
         guard data.count >= 16 else { throw SaveManagerError.invalidStateEnvelope }
         let bytes = [UInt8](data)
         guard bytes[0] == Self.envelopeMagic[0],

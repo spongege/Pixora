@@ -64,6 +64,18 @@ struct SaveManagerView: View {
                             batterySaveSection
                         }
 
+                        NavigationLink {
+                            SaveHistoryView(game: game) { version in
+                                dismiss()
+                                await coordinator.launchGame(game, batteryVersion: version)
+                            } didRestoreState: {
+                                await reload()
+                                await coordinator.refreshLibrary()
+                            }
+                        } label: {
+                            Label("Version History", systemImage: "clock.arrow.circlepath")
+                        }
+                        .buttonStyle(.bordered)
                         instantSaveStatesSection
                     }
                     .padding()
@@ -87,7 +99,7 @@ struct SaveManagerView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .task { await reload() }
+            .onAppear { Task { await reload() } }
             .fileImporter(
                 isPresented: $showImportBattery,
                 allowedContentTypes: [.data, .item],
@@ -153,13 +165,14 @@ struct SaveManagerView: View {
             .confirmationDialog("Delete In-Game Battery Save?", isPresented: $confirmDeleteBattery) {
                 Button("Delete .sav File", role: .destructive) {
                     Task {
-                        try? await coordinator.saveManager.deleteBatterySave(for: game)
+                        do { try await coordinator.saveManager.deleteBatterySave(for: game) }
+                        catch { localMessage = error.localizedDescription }
                         await reload()
                     }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This permanently deletes the cartridge's in-game save memory (.sav).")
+                Text("Removes the current .sav file. You can recover it from Version History.")
             }
         }
     }
@@ -370,7 +383,7 @@ struct SaveManagerView: View {
 
     private func deleteRecord(_ record: SaveStateRecord) async {
         do {
-            try await coordinator.saveManager.deleteState(record)
+            try await coordinator.saveManager.deleteState(record, for: game)
             await reload()
         } catch {
             localMessage = error.localizedDescription

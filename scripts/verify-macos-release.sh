@@ -34,7 +34,7 @@ rom[0x14d] = (-sum(rom[0x134:0x14d]) - 25) & 255
 pathlib.Path(sys.argv[1]).write_bytes(rom)
 PYTHON
 digest="$(shasum -a 256 "$fixture" | cut -d' ' -f1)"
-for round in 1 2; do
+for round in 1 2 3; do
   if [[ "$round" == 1 ]]; then target="$fixture"; else target="pixora://play/$digest"; fi
   open -n -W --env "PIXORA_LIBRARY_ROOT=$library" -a "$app" "$target" &
   opener=$!
@@ -58,9 +58,16 @@ games = json.loads((root / "Library/library.json").read_text())
 assert len(games) == 1 and games[0]["sha256"] == digest and games[0]["playTimeSeconds"] > 0
 folder = root / "Saves/States" / games[0]["id"]
 states = json.loads((folder / "states.json").read_text())
-assert len(states) == rounds and states[0]["slot"] == -1, states
-if rounds == 2:
+assert len(states) == min(rounds, 2) and states[0]["slot"] == -1, states
+if rounds >= 2:
     assert states[1]["slot"] == -2 and states[0]["id"] != states[1]["id"]
+if rounds == 3:
+    history = root / "Saves/History/gb" / digest
+    versions = [json.loads(p.read_text()) for p in history.glob("*/version.json")]
+    version = next(item for item in versions if item["kind"] == "state")
+    archive = history / version["id"]
+    assert (archive / "save").read_bytes().startswith(b"PXST")
+    assert (archive / "preview.png").read_bytes().startswith(b"\x89PNG")
 for state in states:
     assert state["coreID"] == "pixora.core.gambatte_libretro", state["coreID"]
     assert (folder / state["fileName"]).read_bytes().startswith(b"PXST")

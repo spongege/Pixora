@@ -6,15 +6,28 @@ public struct AtlasSkin: Decodable, Sendable {
     public let light: String
     public let key: String
 
-    public static let collection: [String: AtlasSkin] = {
-        guard let url = CollectionResources.directory?.appendingPathComponent("Skins/atlas.json"),
+    public static let collection = load("Skins")
+    private static let relayCollection = load("Skins/Relay")
+
+    private static func load(_ directory: String) -> [String: AtlasSkin] {
+        guard let url = CollectionResources.directory?.appendingPathComponent(directory).appendingPathComponent("atlas.json"),
               let data = try? Data(contentsOf: url),
               let skins = try? JSONDecoder().decode([String: AtlasSkin].self, from: data) else { return [:] }
         return skins
-    }()
+    }
 
-    public static func imageURL(for system: ConsoleSystem) -> URL? {
-        CollectionResources.directory?.appendingPathComponent("Skins/\(system.rawValue).png")
+    public static func style(for system: ConsoleSystem, theme: ControllerSkinTheme) -> AtlasSkin? {
+        switch theme {
+        case .relayWorks: return relayCollection[system.rawValue]
+        case .nightAtlas: return collection[system.rawValue]
+        default: return nil
+        }
+    }
+
+    public static func imageURL(for system: ConsoleSystem, theme: ControllerSkinTheme = .nightAtlas) -> URL? {
+        guard style(for: system, theme: theme) != nil else { return nil }
+        let folder = theme == .relayWorks ? "Skins/Relay" : "Skins"
+        return CollectionResources.directory?.appendingPathComponent(folder).appendingPathComponent("\(system.rawValue).png")
     }
 }
 

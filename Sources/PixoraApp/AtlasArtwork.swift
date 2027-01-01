@@ -12,10 +12,10 @@ typealias AtlasImage = UIImage
 enum AtlasImages {
     private static let images = NSCache<NSString, AtlasImage>()
 
-    static func image(for system: ConsoleSystem) -> AtlasImage? {
-        let key = system.rawValue as NSString
+    static func image(for system: ConsoleSystem, theme: ControllerSkinTheme = .nightAtlas) -> AtlasImage? {
+        let key = "\(theme.rawValue)/\(system.rawValue)" as NSString
         if let existing = images.object(forKey: key) { return existing }
-        guard let path = AtlasSkin.imageURL(for: system)?.path,
+        guard let path = AtlasSkin.imageURL(for: system, theme: theme)?.path,
               let image = AtlasImage(contentsOfFile: path) else { return nil }
         images.setObject(image, forKey: key)
         return image
@@ -24,11 +24,12 @@ enum AtlasImages {
 
 struct AtlasArtwork: View {
     let system: ConsoleSystem
+    var theme: ControllerSkinTheme = .nightAtlas
     var alignment: Alignment = .center
 
     var body: some View {
         GeometryReader { geometry in
-            if let plate = AtlasImages.image(for: system) {
+            if let plate = AtlasImages.image(for: system, theme: theme) {
                 #if os(macOS)
                 let image = Image(nsImage: plate)
                 #else
@@ -62,7 +63,7 @@ struct DesktopBezel: View {
                 if let image { Image(nsImage: image).resizable() }
             } else {
                 switch theme {
-                case .nightAtlas: AtlasArtwork(system: system)
+                case .nightAtlas, .relayWorks: AtlasArtwork(system: system, theme: theme)
                 case .classicHardware: PixoraTheme.accent(for: system).opacity(0.45)
                 case .midnightStealth: PixoraTheme.surfaceCard
                 case .translucentRetro:

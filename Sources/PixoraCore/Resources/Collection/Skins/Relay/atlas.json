@@ -1,0 +1,80 @@
+{
+  "gb": {
+    "name": "Pocket Receiver",
+    "deck": "#272e24",
+    "light": "#f5e7a2",
+    "key": "#bbd983"
+  },
+  "gbc": {
+    "name": "Prism Mixer",
+    "deck": "#352c40",
+    "light": "#ffe6ab",
+    "key": "#e0a9d6"
+  },
+  "gba": {
+    "name": "Flight Recorder",
+    "deck": "#173438",
+    "light": "#f8d797",
+    "key": "#85ddc4"
+  },
+  "nes": {
+    "name": "Studio Deck",
+    "deck": "#3d302e",
+    "light": "#ffdd9a",
+    "key": "#eea58c"
+  },
+  "snes": {
+    "name": "Polyphonic Rack",
+    "deck": "#352c40",
+    "light": "#ffe6ab",
+    "key": "#e0a9d6"
+  },
+  "n64": {
+    "name": "Orbital Tracker",
+    "deck": "#173438",
+    "light": "#f8d797",
+    "key": "#85ddc4"
+  },
+  "nds": {
+    "name": "Dual Trace",
+    "deck": "#253446",
+    "light": "#f6db9e",
+    "key": "#9ad7df"
+  },
+  "genesis": {
+    "name": "Phase Monitor",
+    "deck": "#3d302e",
+    "light": "#ffdd9a",
+    "key": "#eea58c"
+  },
+  "sms": {
+    "name": "Beacon Tuner",
+    "deck": "#272e24",
+    "light": "#f5e7a2",
+    "key": "#bbd983"
+  },
+  "gg": {
+    "name": "Field Intercom",
+    "deck": "#39332a",
+    "light": "#ffe6ac",
+    "key": "#b8d491"
+  },
+  "pce": {
+    "name": "Pulse Station",
+    "deck": "#3d302e",
+    "light": "#ffdd9a",
+    "key": "#eea58c"
+  },
+  "ps1": {
+    "name": "Optical Bench",
+    "deck": "#253446",
+    "light": "#f6db9e",
+    "key": "#9ad7df"
+  },
+  "chip8": {
+    "name": "Logic Trainer",
+    "deck": "#39332a",
+    "light": "#ffe6ac",
+    "key": "#b8d491"
+  }
+}

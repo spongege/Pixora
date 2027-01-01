@@ -10,9 +10,10 @@ SYSTEMS = set("gb gbc gba nes snes n64 nds genesis sms gg pce ps1 chip8".split()
 
 
 def verify(read, db_file):
-    assert set(json.loads(read("Skins/atlas.json"))) == SYSTEMS
-    for system in SYSTEMS:
-        assert read("Skins/" + system + ".png").startswith(b"\x89PNG\r\n\x1a\n")
+    for directory in ("Skins/", "Skins/Relay/"):
+        assert set(json.loads(read(directory + "atlas.json"))) == SYSTEMS
+        for system in SYSTEMS:
+            assert read(directory + system + ".png").startswith(b"\x89PNG\r\n\x1a\n")
     assert b"CC BY-SA" in read("NOTICE.txt") and read("DATA-LICENSE.txt")
     db_file.write_bytes(read("catalog.sqlite"))
     with sqlite3.connect(db_file) as db:
@@ -33,4 +34,4 @@ with tempfile.TemporaryDirectory() as scratch:
                      if n.startswith("Payload/Pixora.app/") and n.endswith("/Collection/catalog.sqlite")]
             assert len(roots) == 1, roots
             verify(lambda name: archive.read(roots[0] + name), dest)
-print("Verified 13 skin plates, edition index and offline cheat library.")
+print("Verified 26 skin plates, edition index and offline cheat library.")

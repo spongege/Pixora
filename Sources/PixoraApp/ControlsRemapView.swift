@@ -144,15 +144,15 @@ struct ControlsRemapView: View {
                     }
                 }
 
-                if settings.controllerSkinTheme == .nightAtlas {
+                if settings.controllerSkinTheme == .nightAtlas || settings.controllerSkinTheme == .relayWorks {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
                             ForEach(ConsoleSystem.allCases) { system in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    AtlasArtwork(system: system)
+                                    AtlasArtwork(system: system, theme: settings.controllerSkinTheme)
                                         .frame(width: 144, height: 76)
                                         .clipShape(RoundedRectangle(cornerRadius: 6))
-                                    Text(system.atlasSkin?.name ?? system.shortName).font(.caption.bold())
+                                    Text(AtlasSkin.style(for: system, theme: settings.controllerSkinTheme)?.name ?? system.shortName).font(.caption.bold())
                                     Text(system.shortName).font(.caption2).foregroundStyle(.secondary)
                                 }
                             }

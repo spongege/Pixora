@@ -38,8 +38,8 @@ private struct ConsoleSkinStyle {
         }
 
         switch theme {
-        case .nightAtlas:
-            guard let skin = system.atlasSkin else { return classicStyle(for: system) }
+        case .nightAtlas, .relayWorks:
+            guard let skin = AtlasSkin.style(for: system, theme: theme) else { return classicStyle(for: system) }
             let base = uiColor(hex: skin.deck, fallback: .darkGray)
             let key = uiColor(hex: skin.key, fallback: .systemMint)
             let light = uiColor(hex: skin.light, fallback: .systemYellow)
@@ -589,7 +589,7 @@ final class HandheldTouchCanvasView: UIView {
         let style = ConsoleSkinStyle.style(for: system, theme: skinTheme, customSkin: customSkin)
 
         ctx.saveGState()
-        let atlas = skinTheme == .nightAtlas && customSkin == nil ? AtlasImages.image(for: system) : nil
+        let atlas = customSkin == nil ? AtlasImages.image(for: system, theme: skinTheme) : nil
         if isLandscapeOverlay, let atlas {
             let depth = min(bounds.width * 0.17, 128)
             ctx.saveGState()
