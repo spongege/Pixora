@@ -33,7 +33,10 @@ struct SaveHistoryView: View {
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(version.label).font(.headline)
                                             Text(version.date.formatted(date: .abbreviated, time: .standard))
-                                            Text(PixoraTheme.formatBytes(Int64(version.size))).foregroundStyle(.secondary)
+                                            Text([version.capturedFrom, PixoraTheme.formatBytes(Int64(version.size)),
+                                                  String(version.id.prefix(8))].compactMap { $0 }.joined(separator: " · "))
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(.secondary)
                                         }
                                         .font(.caption)
                                         Spacer()

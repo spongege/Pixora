@@ -8,6 +8,7 @@ public struct SaveVersion: Codable, Identifiable, Hashable, Sendable {
     public let kind: Kind
     public let system: ConsoleSystem
     public let romSHA256: String
+    public let capturedFrom: String?
     public let label: String
     public let coreID: String?
     public let date: Date
@@ -26,6 +27,14 @@ enum HistoryError: LocalizedError {
 struct SaveHistory {
     let paths: PixoraPaths
     private let fm = FileManager.default
+
+    static var thisDevice: String {
+        #if os(iOS)
+        return "iPhone"
+        #else
+        return "Mac"
+        #endif
+    }
 
     static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -69,11 +78,11 @@ struct SaveHistory {
 
     @discardableResult
     func capture(_ payload: Data, game: GameEntry, kind: SaveVersion.Kind, date: Date, label: String,
-                 coreID: String? = nil, thumbnail: Data? = nil, slotKey: String = "") throws -> String {
+                 coreID: String? = nil, thumbnail: Data? = nil, slotKey: String = "", source: String = SaveHistory.thisDevice) throws -> String {
         guard !payload.isEmpty else { throw HistoryError.invalidVersion }
         let id = Self.identifier(kind: kind, payload: payload, slotKey: slotKey)
         let version = SaveVersion(id: id, kind: kind, system: game.system, romSHA256: game.sha256,
-                                  label: label, coreID: coreID, date: date, size: payload.count,
+                                  capturedFrom: source, label: label, coreID: coreID, date: date, size: payload.count,
                                   thumbnailDigest: thumbnail.map(Self.digest), slotKey: slotKey)
         let dest = try location(version, game: game)
         if fm.fileExists(atPath: dest.path) { return id }

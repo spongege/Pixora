@@ -26,6 +26,7 @@ final class SaveHistoryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: live), Data([1]))
         let after = try await save.versions(for: game)
         let displaced = try XCTUnwrap(after.first { $0.id != version.id })
+        XCTAssertEqual(displaced.capturedFrom, SaveHistory.thisDevice)
         _ = try await save.restore(displaced, for: game)
         XCTAssertEqual(try Data(contentsOf: live), Data([2]))
         for byte in (3...25) { try await save.saveBatterySave(Data([UInt8(byte)]), for: game) }

@@ -2,12 +2,12 @@ import Foundation
 
 extension SaveManager {
     @discardableResult
-    func archiveBatteryFile(_ url: URL, game: GameEntry) throws -> String? {
+    func archiveBatteryFile(_ url: URL, game: GameEntry, source: String = SaveHistory.thisDevice) throws -> String? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard !data.isEmpty else { return nil }
         let date = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
-        return try SaveHistory(paths: paths).capture(data, game: game, kind: .battery, date: date, label: "In-game save")
+        return try SaveHistory(paths: paths).capture(data, game: game, kind: .battery, date: date, label: "In-game save", source: source)
     }
 
     func archiveState(_ record: SaveStateRecord, game: GameEntry, source: PixoraPaths) throws {
@@ -24,7 +24,7 @@ extension SaveManager {
         }
         try SaveHistory(paths: paths).capture(data, game: game, kind: .state, date: record.updatedAt,
                                               label: record.label, coreID: header.coreID, thumbnail: preview,
-                                              slotKey: record.id.uuidString)
+                                              slotKey: record.id.uuidString, source: source.rootURL == paths.rootURL ? SaveHistory.thisDevice : "Shared folder")
     }
 
     public func versions(for game: GameEntry) throws -> [SaveVersion] {
@@ -72,10 +72,11 @@ extension SaveManager {
         let other = SaveHistory(paths: remote)
         let byROM = Dictionary(games.map { ($0.sha256, $0) }, uniquingKeysWith: { first, _ in first })
         for source in [paths, remote] {
+            let origin = source.rootURL == paths.rootURL ? SaveHistory.thisDevice : "Shared folder"
             for game in games {
                 let file = source.batterySaveURL(for: game)
-                try archiveBatteryFile(file.appendingPathExtension("bak"), game: game)
-                try archiveBatteryFile(file, game: game)
+                try archiveBatteryFile(file.appendingPathExtension("bak"), game: game, source: origin)
+                try archiveBatteryFile(file, game: game, source: origin)
             }
             // Legacy state indexes use installation-specific game UUIDs. Read the ROM identity
             // from the state itself so independently imported games share one history.
