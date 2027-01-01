@@ -63,6 +63,21 @@ final class SaveHistoryTests: XCTestCase {
         XCTAssertEqual(remaining.count, 2)
     }
 
+    func testUnreadableLiveIndexIsNotReplaced() async throws {
+        let paths = PixoraPaths(rootURL: root), game = game()
+        let save = SaveManager(paths: paths)
+        let record = try await save.saveState(game: game, slot: 0, coreID: "test", rawState: Data([1]))
+        let index = paths.saveStateDirectory(for: game.id).appendingPathComponent("states.json")
+        try Data([0]).write(to: index)
+        do {
+            _ = try await save.saveState(game: game, slot: 0, coreID: "test", rawState: Data([2]))
+            XCTFail("An unreadable live index must survive a failed write")
+        } catch {}
+        let bytes = try await save.loadState(record: record, expectedGame: game, expectedCoreID: "test")
+        XCTAssertEqual(bytes, Data([1]))
+        XCTAssertEqual(try Data(contentsOf: index), Data([0]))
+    }
+
     func testGameBoyRunsFromRestoredStateAndCartridgeMemory() async throws {
         let paths = PixoraPaths(rootURL: root)
         let saves = SaveManager(paths: paths), game = game()

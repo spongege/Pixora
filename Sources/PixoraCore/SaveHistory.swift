@@ -67,20 +67,22 @@ struct SaveHistory {
         return digest(Data((digest(payload) + "/" + slotKey).utf8))
     }
 
+    @discardableResult
     func capture(_ payload: Data, game: GameEntry, kind: SaveVersion.Kind, date: Date, label: String,
-                 coreID: String? = nil, thumbnail: Data? = nil, slotKey: String = "") throws {
+                 coreID: String? = nil, thumbnail: Data? = nil, slotKey: String = "") throws -> String {
         guard !payload.isEmpty else { throw HistoryError.invalidVersion }
         let id = Self.identifier(kind: kind, payload: payload, slotKey: slotKey)
         let version = SaveVersion(id: id, kind: kind, system: game.system, romSHA256: game.sha256,
                                   label: label, coreID: coreID, date: date, size: payload.count,
                                   thumbnailDigest: thumbnail.map(Self.digest), slotKey: slotKey)
         let dest = try location(version, game: game)
-        if fm.fileExists(atPath: dest.path) { return }
+        if fm.fileExists(atPath: dest.path) { return id }
         try stage(at: dest) { dir in
             try payload.write(to: dir.appendingPathComponent("save"))
             if let thumbnail { try thumbnail.write(to: dir.appendingPathComponent("preview.png")) }
             try JSONEncoder().encode(version).write(to: dir.appendingPathComponent("version.json"))
         }
+        return id
     }
 
     func read(_ version: SaveVersion, game: GameEntry) throws -> (Data, Data?) {
@@ -107,17 +109,23 @@ struct SaveHistory {
         catch { if !fm.fileExists(atPath: dest.path) { throw error } }
     }
 
-    private func retained(_ versions: [SaveVersion]) -> Set<String> {
+    private func retained(_ versions: [SaveVersion], protecting id: String? = nil) -> Set<String> {
         var ids = Set<String>()
         for (kind, count) in [(SaveVersion.Kind.battery, 12), (.state, 24)] {
-            ids.formUnion(versions.filter { $0.kind == kind }.sorted(by: Self.newer).prefix(count).map(\.id))
+            let group = versions.filter { $0.kind == kind }.sorted(by: Self.newer)
+            if let id, group.contains(where: { $0.id == id }) {
+                ids.insert(id)
+                ids.formUnion(group.filter { $0.id != id }.prefix(count - 1).map(\.id))
+            } else {
+                ids.formUnion(group.prefix(count).map(\.id))
+            }
         }
         return ids
     }
 
-    func prune(_ game: GameEntry) throws {
+    func prune(_ game: GameEntry, protecting id: String? = nil) throws {
         let versions = try list(game)
-        try prune(versions, keeping: retained(versions), game: game)
+        try prune(versions, keeping: retained(versions, protecting: id), game: game)
     }
 
     private func prune(_ versions: [SaveVersion], keeping ids: Set<String>, game: GameEntry) throws {

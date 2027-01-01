@@ -89,9 +89,12 @@ public actor SaveManager {
             let previous = try Data(contentsOf: url)
             guard previous != data else { return }
             try archiveBatteryFile(url.appendingPathExtension("bak"), game: game)
-            try archiveBatteryFile(url, game: game)
-            try SaveHistory(paths: paths).prune(game)
-            try previous.write(to: url.appendingPathExtension("bak"), options: .atomic)
+            let displaced = try archiveBatteryFile(url, game: game)
+            try SaveHistory(paths: paths).prune(game, protecting: displaced)
+            let backup = url.appendingPathExtension("bak")
+            let date = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            try previous.write(to: backup, options: .atomic)
+            if let date { try fm.setAttributes([.modificationDate: date], ofItemAtPath: backup.path) }
         }
         try data.write(to: url, options: .atomic)
     }
@@ -108,8 +111,8 @@ public actor SaveManager {
         let fm = FileManager.default
         if fm.fileExists(atPath: url.path) {
             try archiveBatteryFile(url.appendingPathExtension("bak"), game: game)
-            try archiveBatteryFile(url, game: game)
-            try SaveHistory(paths: paths).prune(game)
+            let displaced = try archiveBatteryFile(url, game: game)
+            try SaveHistory(paths: paths).prune(game, protecting: displaced)
             try fm.removeItem(at: url)
         }
     }
@@ -117,11 +120,13 @@ public actor SaveManager {
     // MARK: - Instant Save States (.pxstate)
 
     public func listSaveStates(for gameID: UUID) -> [SaveStateRecord] {
+        (try? readStateIndex(for: gameID)) ?? []
+    }
+
+    private func readStateIndex(for gameID: UUID) throws -> [SaveStateRecord] {
         let indexURL = stateIndexURL(for: gameID)
-        guard let data = try? Data(contentsOf: indexURL),
-              let records = try? decoder.decode([SaveStateRecord].self, from: data) else {
-            return []
-        }
+        guard FileManager.default.fileExists(atPath: indexURL.path) else { return [] }
+        let records = try decoder.decode([SaveStateRecord].self, from: Data(contentsOf: indexURL))
         // Legacy indexes store whole-second dates. Preserve insertion order on ties.
         return records.enumerated().sorted { lhs, rhs in
             if lhs.element.updatedAt == rhs.element.updatedAt { return lhs.offset < rhs.offset }
@@ -173,7 +178,7 @@ public actor SaveManager {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
 
-        var records = listSaveStates(for: game.id)
+        var records = try readStateIndex(for: game.id)
         let now = Date()
 
         var retired: [SaveStateRecord] = []
@@ -281,7 +286,7 @@ public actor SaveManager {
 
     public func renameState(record: SaveStateRecord, newLabel: String) throws -> SaveStateRecord {
         let trimmed = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        var records = listSaveStates(for: record.gameID)
+        var records = try readStateIndex(for: record.gameID)
         guard let idx = records.firstIndex(where: { $0.id == record.id }) else { return record }
         if !trimmed.isEmpty {
             records[idx].label = trimmed
@@ -291,7 +296,7 @@ public actor SaveManager {
     }
 
     public func toggleLock(record: SaveStateRecord) throws -> SaveStateRecord {
-        var records = listSaveStates(for: record.gameID)
+        var records = try readStateIndex(for: record.gameID)
         guard let idx = records.firstIndex(where: { $0.id == record.id }) else { return record }
         records[idx].isLocked.toggle()
         try persistStateIndex(records, for: record.gameID)
@@ -311,7 +316,7 @@ public actor SaveManager {
     }
 
     public func deleteState(_ record: SaveStateRecord, for game: GameEntry? = nil) throws {
-        var records = listSaveStates(for: record.gameID)
+        var records = try readStateIndex(for: record.gameID)
         guard let current = records.first(where: { $0.id == record.id }) else { return }
         guard !current.isLocked else { throw SaveManagerError.stateIsLocked }
         let source = stateFileURL(for: current)

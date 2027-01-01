@@ -1,12 +1,13 @@
 import Foundation
 
 extension SaveManager {
-    func archiveBatteryFile(_ url: URL, game: GameEntry) throws {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+    @discardableResult
+    func archiveBatteryFile(_ url: URL, game: GameEntry) throws -> String? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard !data.isEmpty else { return }
+        guard !data.isEmpty else { return nil }
         let date = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
-        try SaveHistory(paths: paths).capture(data, game: game, kind: .battery, date: date, label: "In-game save")
+        return try SaveHistory(paths: paths).capture(data, game: game, kind: .battery, date: date, label: "In-game save")
     }
 
     func archiveState(_ record: SaveStateRecord, game: GameEntry, source: PixoraPaths) throws {

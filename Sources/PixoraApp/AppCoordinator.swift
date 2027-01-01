@@ -310,10 +310,18 @@ final class AppCoordinator: ObservableObject {
             errorMessage = EmulationError.noCoreAvailable(game.system).localizedDescription
             return
         }
+        let battery: Data?
+        do {
+            if let batteryVersion { battery = try await saveManager.batteryData(from: batteryVersion, for: game) }
+            else { battery = nil }
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
         do {
             audioEngine.stop()
             inputAggregator.resetAll()
-            try await session.loadAndStart(game: game, resumeRecord: resumeRecord, batteryVersion: batteryVersion)
+            try await session.loadAndStart(game: game, resumeRecord: resumeRecord, restoredBattery: battery)
             audioEngine.configureAudioBehavior(
                 respectSilentSwitch: settings.respectSilentSwitch,
                 mixWithBackgroundAudio: settings.mixWithBackgroundAudio

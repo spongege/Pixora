@@ -181,10 +181,7 @@ public final class EmulationSession: ObservableObject {
     // MARK: - Lifecycle
 
     public func loadAndStart(game: GameEntry, resumeRecord: SaveStateRecord? = nil,
-                             batteryVersion: SaveVersion? = nil) async throws {
-        let restoredBattery: Data?
-        if let batteryVersion { restoredBattery = try await saveManager.batteryData(from: batteryVersion, for: game) }
-        else { restoredBattery = nil }
+                             restoredBattery: Data? = nil) async throws {
         await stop(autoSave: activeGame != nil && settings.autoSaveOnExit)
 
         let romURL = paths.romURL(for: game)
