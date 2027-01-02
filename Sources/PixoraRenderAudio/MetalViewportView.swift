@@ -139,6 +139,7 @@ public struct MetalViewportView: UIViewRepresentable {
     public let frameExchange: FrameExchange
     public let videoFilter: VideoFilter
     public let aspectMode: AspectMode
+    public let slice: DSScreenSlice
     public let isPaused: Bool
     public let onPointerChanged: ((TouchPointerState) -> Void)?
 
@@ -147,11 +148,13 @@ public struct MetalViewportView: UIViewRepresentable {
         videoFilter: VideoFilter,
         aspectMode: AspectMode,
         isPaused: Bool = false,
+        slice: DSScreenSlice = .full,
         onPointerChanged: ((TouchPointerState) -> Void)? = nil
     ) {
         self.frameExchange = frameExchange
         self.videoFilter = videoFilter
         self.aspectMode = aspectMode
+        self.slice = slice
         self.isPaused = isPaused
         self.onPointerChanged = onPointerChanged
     }
@@ -173,6 +176,7 @@ public struct MetalViewportView: UIViewRepresentable {
 
         if let device = view.device,
            let renderer = MetalGameRenderer(device: device, frameExchange: frameExchange) {
+            renderer.slice = slice
             renderer.videoFilter = videoFilter
             renderer.aspectMode = aspectMode
             context.coordinator.renderer = renderer
@@ -183,9 +187,12 @@ public struct MetalViewportView: UIViewRepresentable {
     }
 
     public func updateUIView(_ view: MTKView, context: Context) {
+        let sliceChanged = context.coordinator.renderer?.slice != slice
+        context.coordinator.renderer?.slice = slice
         context.coordinator.renderer?.videoFilter = videoFilter
         context.coordinator.renderer?.aspectMode = aspectMode
         view.isPaused = isPaused
+        if isPaused && sliceChanged { view.draw() }
         view.isUserInteractionEnabled = (onPointerChanged != nil)
         if let interactive = view as? InteractiveIOSMTKView {
             interactive.pointerHandler = onPointerChanged

@@ -10,7 +10,7 @@ app="$scratch/Pixora.app"
 plutil -lint "$app/Contents/Info.plist"
 python3 "$repo/scripts/verify-collection.py" "$app/Contents/Resources/Collection"
 codesign --verify --strict --deep --verbose=2 "$app"
-make -C "$repo" test-installed-cores CORE_DIR="$app/Contents/Frameworks"
+PIXORA_VERIFY_REPAIR=1 make -C "$repo" test-installed-cores CORE_DIR="$app/Contents/Frameworks"
 
 # Ask the window server to close only the copy extracted into this test directory.
 cat > "$scratch/quit.swift" <<'SWIFT'

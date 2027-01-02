@@ -1,10 +1,12 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import PixoraCore
 
 struct ImportResultView: View {
     let message: String
     @EnvironmentObject private var coordinator: AppCoordinator
     @State private var showDetails = false
+    @State private var chooseFolder = false
     @State private var cheatsGame: GameEntry?
 
     var body: some View {
@@ -38,6 +40,9 @@ struct ImportResultView: View {
                                 }
                             } icon: { Image(systemName: "exclamationmark.triangle") }
                         }
+                        if !summary.failed.isEmpty {
+                            Button("Retry from a Folder…") { chooseFolder = true }
+                        }
                         if !summary.imported.isEmpty {
                             Section("Added") {
                                 ForEach(summary.imported) { game in
@@ -53,6 +58,9 @@ struct ImportResultView: View {
                             }
                         }
                     }
+                }
+                .fileImporter(isPresented: $chooseFolder, allowedContentTypes: [.folder]) { result in
+                    if case .success(let url) = result { Task { await coordinator.importURLs([url]) } }
                 }
                 .navigationTitle("Import Results")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showDetails = false } } }
@@ -83,6 +91,7 @@ private struct ImportGameRow: View {
     let onPlay: (GameEntry, Bool) -> Void
     let onCodes: (GameEntry) -> Void
     @EnvironmentObject private var coordinator: AppCoordinator
+    @State private var readiness = GameReadiness.ready
     @State private var hasSave = false
     @State private var count = 0
     @State private var editionName: String?
@@ -103,11 +112,13 @@ private struct ImportGameRow: View {
             }
             Spacer(minLength: 0)
             if coordinator.availableCores.contains(where: { $0.supportedSystems.contains(game.system) }) {
-                Button(hasSave ? "Resume" : "Play") { onPlay(game, hasSave) }
+                Button(readiness == .ready ? (hasSave ? "Resume" : "Play") : "Repair") { onPlay(game, hasSave) }
                     .buttonStyle(.borderedProminent)
             }
         }
         .task(id: game.id) {
+            let paths = coordinator.paths
+            readiness = await Task.detached { GameReadiness.check(game, paths: paths) }.value
             count = 0
             editionName = nil
             hasSave = await coordinator.saveManager.latestSaveState(for: game.id) != nil

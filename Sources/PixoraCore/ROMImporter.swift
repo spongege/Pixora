@@ -107,6 +107,40 @@ public struct ROMImporter: Sendable {
         return try await store.insertROM(entry, data: data)
     }
 
+    /// Repair only the selected library entry. Verify the entire source before touching its managed files.
+    public func repair(_ game: GameEntry, from selected: URL) async throws {
+        let scoped = selected.startAccessingSecurityScopedResource()
+        defer { if scoped { selected.stopAccessingSecurityScopedResource() } }
+        if DiscSet.isManifest(game.originalFileName) {
+            let disc = try readDisc(at: selected.appendingPathComponent(game.originalFileName))
+            guard disc.digest == game.sha256 else { throw RepairError.differentEdition }
+            _ = try await store.insertDiscSet(disc)
+        } else {
+            let data = try Data(contentsOf: selected, options: .mappedIfSafe)
+            guard ROMHeaderParser.sha256Hex(of: data) == game.sha256 else { throw RepairError.differentEdition }
+            _ = try await store.insertROM(game, data: data)
+        }
+    }
+
+    private enum RepairError: LocalizedError {
+        case differentEdition
+        var errorDescription: String? { "That selection is a different edition. Choose the original game or disc folder." }
+    }
+
+    private func readDisc(at url: URL) throws -> DiscSet {
+        let root = url.deletingLastPathComponent()
+        let base = root.resolvingSymlinksInPath().path + "/"
+        return try DiscSet(entryName: url.lastPathComponent) { name in
+            let file = root.appendingPathComponent(name)
+            guard file.resolvingSymlinksInPath().path.hasPrefix(base),
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  let data = try? Data(contentsOf: file, options: .mappedIfSafe) else {
+                throw DiscSet.ReadError.missing(name)
+            }
+            return data
+        }
+    }
+
     private func importItems(_ urls: [URL], into summary: inout ImportSummary, consume: Bool = false,
                              onFile: (@Sendable (String) async -> Void)? = nil) async {
         let fm = FileManager.default
@@ -144,16 +178,7 @@ public struct ROMImporter: Sendable {
             await onFile?(url.lastPathComponent)
             do {
                 let root = url.deletingLastPathComponent()
-                let base = root.resolvingSymlinksInPath().path + "/"
-                let disc = try DiscSet(entryName: url.lastPathComponent) { name in
-                    let file = root.appendingPathComponent(name)
-                    guard file.resolvingSymlinksInPath().path.hasPrefix(base),
-                          (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-                          let data = try? Data(contentsOf: file, options: .mappedIfSafe) else {
-                        throw DiscSet.ReadError.missing(name)
-                    }
-                    return data
-                }
+                let disc = try readDisc(at: url)
                 summary.add(try await store.insertDiscSet(disc))
                 discFiles.formUnion(disc.files.keys.map { root.appendingPathComponent($0).standardizedFileURL })
             } catch {

@@ -324,6 +324,7 @@ struct GameplayView: View {
                         videoFilter: session.effectiveVideoFilter,
                         aspectMode: session.effectiveAspectMode,
                         isPaused: session.state == .paused,
+                        slice: session.splitsDSDisplay ? .bottom : .full,
                         onPointerChanged: system.supportsTouchScreen ? { ptr in
                             session.setPointer(ptr)
                         } : nil
@@ -346,7 +347,8 @@ struct GameplayView: View {
                         },
                         onAnalogChanged: { analog in
                             inputAggregator.updateTouchAnalog(analog)
-                        }
+                        },
+                        placements: settings.touchLayouts.resolved(system: system, game: activeGame?.sha256, landscape: isLandscape)
                     )
                     .ignoresSafeArea(edges: .bottom)
                     .allowsHitTesting(!system.supportsTouchScreen || !controllerManager.hasHardwareController)
@@ -383,7 +385,7 @@ struct GameplayView: View {
                         }
                         .padding(.horizontal, 14)
 
-                        let screenAspect = (system == .nds) ? session.effectiveDSScreenLayout.aspectRatio : system.displayAspectRatio
+                        let screenAspect = (system == .nds) ? (session.splitsDSDisplay ? 4.0 / 3.0 : session.effectiveDSScreenLayout.aspectRatio) : system.displayAspectRatio
                         let maxScreenH: CGFloat = (system == .nds) ? geo.size.height * 0.56 : geo.size.height * 0.44
 
                         MetalViewportView(
@@ -391,6 +393,7 @@ struct GameplayView: View {
                             videoFilter: session.effectiveVideoFilter,
                             aspectMode: session.effectiveAspectMode,
                             isPaused: session.state == .paused,
+                            slice: session.splitsDSDisplay ? .bottom : .full,
                             onPointerChanged: system.supportsTouchScreen ? { ptr in
                                 session.setPointer(ptr)
                             } : nil
@@ -459,7 +462,8 @@ struct GameplayView: View {
                         },
                         onAnalogChanged: { analog in
                             inputAggregator.updateTouchAnalog(analog)
-                        }
+                        },
+                        placements: settings.touchLayouts.resolved(system: system, game: activeGame?.sha256, landscape: isLandscape)
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -548,6 +552,7 @@ private struct HandheldPauseOverlay: View {
     @EnvironmentObject private var session: EmulationSession
     @EnvironmentObject private var inputAggregator: InputAggregator
 
+    @State private var editingLayout = false
     @State private var expandedPanel: ExpandedPanel? = nil
     @State private var recentStates: [SaveStateRecord] = []
 
@@ -826,7 +831,13 @@ private struct HandheldPauseOverlay: View {
 
     private var displayAudioPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let game { SkinProfilePickers(system: game.system) }
+            if let game {
+                SkinProfilePickers(system: game.system)
+                #if os(iOS)
+                Button("Edit Touch Layout…") { editingLayout = true }
+                    .sheet(isPresented: $editingLayout) { TouchLayoutEditor(game: game) }
+                #endif
+            }
             Picker("Filter", selection: $settings.videoFilter) {
                 ForEach(VideoFilter.allCases) { f in Text(f.displayName).tag(f) }
             }
@@ -844,6 +855,7 @@ private struct HandheldPauseOverlay: View {
             }
 
             if game?.system == .nds {
+                if session.splitsDSDisplay { Label("Top screen on external display", systemImage: "tv") }
                 Picker("DS Layout", selection: $settings.dsScreenLayout) {
                     ForEach(DSScreenLayout.allCases) { l in Text(l.displayName).tag(l) }
                 }

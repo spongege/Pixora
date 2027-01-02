@@ -119,6 +119,10 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(activeCustomSkinID, forKey: Keys.activeCustomSkinID) }
     }
 
+    @Published public var touchLayouts: TouchLayouts {
+        didSet { defaults.set(try? JSONEncoder().encode(touchLayouts), forKey: "pixora.touchLayouts.v1") }
+    }
+
     @Published private var skinOverrides: [String: SkinChoice] {
         didSet { defaults.set(try? JSONEncoder().encode(skinOverrides), forKey: Keys.skinOverrides) }
     }
@@ -206,6 +210,9 @@ public final class AppSettings: ObservableObject {
         let skinRaw = defaults.string(forKey: Keys.controllerSkinTheme) ?? ControllerSkinTheme.nightAtlas.rawValue
         self.controllerSkinTheme = ControllerSkinTheme(rawValue: skinRaw) ?? .nightAtlas
         self.activeCustomSkinID = defaults.string(forKey: Keys.activeCustomSkinID)
+        self.touchLayouts = defaults.data(forKey: "pixora.touchLayouts.v1").flatMap {
+            try? JSONDecoder().decode(TouchLayouts.self, from: $0)
+        } ?? TouchLayouts()
         self.skinOverrides = defaults.data(forKey: Keys.skinOverrides).flatMap {
             try? JSONDecoder().decode([String: SkinChoice].self, from: $0)
         } ?? [:]

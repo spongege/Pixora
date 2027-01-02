@@ -54,3 +54,9 @@ with tempfile.TemporaryDirectory(prefix="pixora-cores-") as scratch:
         else:
             dest.write_bytes(data)
     subprocess.run([str(binary), str(core_dir), scratch], check=True, timeout=180)
+    if os.environ.get("PIXORA_VERIFY_REPAIR") == "1":
+        core = core_dir / "pcsx_rearmed_libretro.dylib"
+        assert core.is_file()
+        env = dict(os.environ, PIXORA_TEST_DISC_SET=scratch, PIXORA_TEST_PS1_CORE=str(core))
+        subprocess.run(["swift", "test", "--filter", "testRepairAndResumeUsingPackagedPlayStationCore"],
+                       env=env, check=True, timeout=300)

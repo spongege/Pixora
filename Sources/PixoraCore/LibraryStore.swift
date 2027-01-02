@@ -52,7 +52,8 @@ public actor LibraryStore {
         if !loaded { _ = try load() }
         if let existing = game(sha256: entry.sha256) {
             let url = paths.romURL(for: existing)
-            if !FileManager.default.fileExists(atPath: url.path) {
+            if (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) != data.count {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: url, options: .atomic)
             }
             if existing.catalogFingerprint == nil, let fingerprint = entry.catalogFingerprint {
@@ -78,13 +79,13 @@ public actor LibraryStore {
     }
 
     public func upsert(_ entry: GameEntry) throws {
-        games[entry.id] = entry
-        try persist()
+        let old = games.updateValue(entry, forKey: entry.id)
+        do { try persist() } catch { games[entry.id] = old; throw error }
     }
 
     func insertDiscSet(_ disc: DiscSet) throws -> (entry: GameEntry, isDuplicate: Bool) {
         if !loaded { _ = try load() }
-        if let existing = game(sha256: disc.digest) { return (existing, true) }
+        let existing = game(sha256: disc.digest)
         try paths.ensureDirectoriesExist()
         let fm = FileManager.default
         let base = paths.romsDirectory.appendingPathComponent(ConsoleSystem.ps1.rawValue)
@@ -94,6 +95,22 @@ public actor LibraryStore {
             sha256: disc.digest, fileSizeBytes: disc.files.values.reduce(Int64(0)) { $0 + Int64($1.count) },
             hasBatteryRAM: true, mapperInfo: "PlayStation Disc"
         )
+        let destination = base.appendingPathComponent(disc.digest, isDirectory: true)
+        if fm.fileExists(atPath: destination.path) {
+            for (name, bytes) in disc.files {
+                let file = destination.appendingPathComponent(name)
+                guard file.resolvingSymlinksInPath().standardizedFileURL.path ==
+                      base.resolvingSymlinksInPath().appendingPathComponent(disc.digest).appendingPathComponent(name).standardizedFileURL.path
+                else { throw DiscSet.ReadError.invalid(name) }
+                if (try? Data(contentsOf: file, options: .mappedIfSafe)) != bytes {
+                    try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try bytes.write(to: file, options: .atomic)
+                }
+            }
+            if let existing { return (existing, true) }
+            try upsert(entry)
+            return (entry, false)
+        }
         let staging = base.appendingPathComponent(".\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
@@ -102,15 +119,13 @@ public actor LibraryStore {
             try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: file)
         }
-        let destination = base.appendingPathComponent(disc.digest)
-        // A previous interrupted import can leave a complete directory awaiting its index.
-        let alreadyStaged = fm.fileExists(atPath: destination.path)
-        if !alreadyStaged { try fm.moveItem(at: staging, to: destination) }
+        try fm.moveItem(at: staging, to: destination)
+        if let existing { return (existing, true) }
         do {
             try upsert(entry)
         } catch {
             games.removeValue(forKey: entry.id)
-            if !alreadyStaged { try? fm.removeItem(at: destination) }
+            try? fm.removeItem(at: destination)
             throw error
         }
         return (entry, false)

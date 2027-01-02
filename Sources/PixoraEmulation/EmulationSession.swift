@@ -62,6 +62,7 @@ private final class EmulationRuntimeState: @unchecked Sendable {
     private var _paused: Bool = false
     private var _fastForwardMultiplier: Int = 1
     private var _rewinding: Bool = false
+    private var splitDS = false
     private var _inputs = Array(repeating: ControllerState(), count: 4)
     private var _analogs = Array(repeating: AnalogStickState.zero, count: 4)
     private var _pointer: TouchPointerState = .released
@@ -112,9 +113,16 @@ private final class EmulationRuntimeState: @unchecked Sendable {
         os_unfair_lock_unlock(&lock)
     }
 
-    func readInputs() -> (buttons: [ControllerState], sticks: [AnalogStickState], pointer: TouchPointerState) {
+    func setSplitDS(_ enabled: Bool) {
         os_unfair_lock_lock(&lock)
-        let res = (_inputs, _analogs, _pointer)
+        splitDS = enabled
+        _pointer = .released
+        os_unfair_lock_unlock(&lock)
+    }
+
+    func readInputs() -> (buttons: [ControllerState], sticks: [AnalogStickState], pointer: TouchPointerState, split: Bool) {
+        os_unfair_lock_lock(&lock)
+        let res = (_inputs, _analogs, _pointer, splitDS)
         os_unfair_lock_unlock(&lock)
         return res
     }
@@ -124,6 +132,16 @@ private final class EmulationRuntimeState: @unchecked Sendable {
 @MainActor
 public final class EmulationSession: ObservableObject {
     @Published public private(set) var state: SessionState = .idle
+    @Published public private(set) var externalDisplayConnected = false
+    public var splitsDSDisplay: Bool { externalDisplayConnected && activeGame?.system == .nds }
+
+    public func externalDisplayChanged(_ connected: Bool) {
+        guard externalDisplayConnected != connected else { return }
+        externalDisplayConnected = connected
+        runtime.setSplitDS(splitsDSDisplay)
+        applyDSScreenLayout(effectiveDSScreenLayout)
+    }
+
     @Published public private(set) var activeGame: GameEntry?
     @Published public private(set) var activeCoreID: String?
     @Published public private(set) var activeCoreName: String?
@@ -247,6 +265,8 @@ public final class EmulationSession: ObservableObject {
 
         self.lastCheckpointFrame = nil
         self.activeGame = game
+        runtime.setSplitDS(splitsDSDisplay)
+        if game.system == .nds { applyDSScreenLayout(effectiveDSScreenLayout) }
         self.activeCoreID = newCore.coreID
         self.discs = newCore.discs
         self.activeCoreName = newCore.displayName
@@ -397,7 +417,8 @@ public final class EmulationSession: ObservableObject {
     public func applyDSScreenLayout(_ layout: DSScreenLayout) {
         guard activeGame?.system == .nds else { return }
         coreBox.withCore { activeCore, _ in
-            activeCore?.setOption(key: "melonds_screen_layout", value: layout.melondsOptionValue)
+            let mode = splitsDSDisplay ? DSScreenLayout.topBottom : (activeGame?.overrides?.dsScreenLayout ?? layout)
+            activeCore?.setOption(key: "melonds_screen_layout", value: mode.melondsOptionValue)
         }
     }
 
@@ -612,7 +633,9 @@ public final class EmulationSession: ObservableObject {
                         }
                     } else {
                         for player in inputs.buttons.indices {
-                            activeCore.setInput(inputs.buttons[player], player: player)
+                            var buttons = inputs.buttons[player]
+                            if inputs.split { buttons.set(.r2, pressed: false) } // Keep the touch panel on the phone.
+                            activeCore.setInput(buttons, player: player)
                             activeCore.setAnalog(inputs.sticks[player], player: player)
                         }
                         activeCore.setPointer(inputs.pointer)

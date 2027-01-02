@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreSpotlight
 import PixoraCore
 import PixoraEmulation
 #if os(macOS)
@@ -24,9 +25,16 @@ struct PixoraApp: App {
                 .preferredColorScheme(.dark)
                 #if os(macOS)
                 .onAppear { applicationDelegate.coordinator = coordinator }
+                #else
+                .onAppear { ExternalDisplayHub.shared.attach(coordinator.session) }
                 #endif
                 .task {
                     await coordinator.bootstrap()
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                          let url = URL(string: id), GameLaunchLink.digest(from: url) != nil else { return }
+                    Task { await coordinator.handleOpenURL(url) }
                 }
                 .onOpenURL { url in
                     Task { await coordinator.handleOpenURL(url) }
@@ -70,6 +78,21 @@ struct RootContentView: View {
                         .environmentObject(coordinator.controllerManager)
                         .environmentObject(coordinator.inputAggregator)
                 }
+            #endif
+        }
+        .sheet(item: $coordinator.repairGame) { game in
+            NavigationStack {
+                Form {
+                    GameRepairControls(game: game) {
+                        coordinator.repairGame = nil
+                        Task { await coordinator.resumeLatestSave(for: game) }
+                    }
+                }
+                    .navigationTitle(game.title)
+                    .toolbar { Button("Done") { coordinator.repairGame = nil } }
+            }
+            #if os(macOS)
+            .frame(minWidth: 440, minHeight: 230)
             #endif
         }
         .alert(

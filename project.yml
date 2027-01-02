@@ -12,8 +12,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     CLANG_C_LANGUAGE_STANDARD: c11
-    MARKETING_VERSION: "0.6.0"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "0.7.0"
+    CURRENT_PROJECT_VERSION: "7"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     GCC_OPTIMIZATION_LEVEL[config=Release]: "3"
 
@@ -116,11 +116,26 @@ targets:
             done
           fi
 
+  Pixora-iOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/PixoraAppTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pixora.handheld.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Pixora.app/Pixora"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: Pixora-iOS
+
 schemes:
   Pixora-iOS:
     build:
       targets:
         Pixora-iOS: all
+    test:
+      targets: [Pixora-iOSTests]
     run:
       config: Debug
     archive:

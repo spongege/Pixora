@@ -29,6 +29,38 @@ struct DiscSet {
         }
     }
 
+    static func references(in data: Data, path: String) throws -> [String] {
+        guard data.count <= 1024 * 1024, let text = String(data: data, encoding: .utf8) else {
+            throw ReadError.invalid(path)
+        }
+        let playlist = (path as NSString).pathExtension.lowercased() == "m3u"
+        let directory = (path as NSString).deletingLastPathComponent
+        var references: [String] = []
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\u{feff}")))
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            let ref: String
+            if playlist {
+                ref = line
+                guard ["cue", "chd", "iso", "pbp", "bin", "img"].contains((ref as NSString).pathExtension.lowercased()) else {
+                    throw ReadError.invalid(path)
+                }
+            } else {
+                let parts = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+                guard parts.first?.uppercased() == "FILE" else { continue }
+                guard parts.count == 2, let type = parts[1].lastIndex(where: \.isWhitespace) else { throw ReadError.invalid(path) }
+                ref = parts[1][..<type].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                guard ["bin", "wav", "iso", "img", "aif", "aiff", "mp3", "flac"].contains((ref as NSString).pathExtension.lowercased()) else {
+                    throw ReadError.invalid(path)
+                }
+            }
+            guard safePath(ref) else { throw ReadError.invalid(path) }
+            references.append(directory.isEmpty ? ref : directory + "/" + ref)
+        }
+        guard !references.isEmpty else { throw ReadError.invalid(path) }
+        return references
+    }
+
     init(entryName: String, read: (String) throws -> Data) throws {
         var files: [String: Data] = [:]
         var pending = [entryName]
@@ -38,36 +70,7 @@ struct DiscSet {
             let data = try read(path)
             guard !data.isEmpty else { throw ReadError.missing(path) }
             files[path] = data
-            guard Self.isManifest(path) else { continue }
-            guard data.count <= 1024 * 1024, let text = String(data: data, encoding: .utf8) else {
-                throw ReadError.invalid(path)
-            }
-            let playlist = (path as NSString).pathExtension.lowercased() == "m3u"
-            let directory = (path as NSString).deletingLastPathComponent
-            var references = 0
-            for raw in text.components(separatedBy: .newlines) {
-                let line = raw.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\u{feff}")))
-                if line.isEmpty || line.hasPrefix("#") { continue }
-                let ref: String
-                if playlist {
-                    ref = line
-                    guard ["cue", "chd", "iso", "pbp", "bin", "img"].contains((ref as NSString).pathExtension.lowercased()) else {
-                        throw ReadError.invalid(path)
-                    }
-                } else {
-                    let parts = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-                    guard parts.first?.uppercased() == "FILE" else { continue }
-                    guard parts.count == 2, let type = parts[1].lastIndex(where: \.isWhitespace) else { throw ReadError.invalid(path) }
-                    ref = parts[1][..<type].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                    guard ["bin", "wav", "iso", "img", "aif", "aiff", "mp3", "flac"].contains((ref as NSString).pathExtension.lowercased()) else {
-                        throw ReadError.invalid(path)
-                    }
-                }
-                guard Self.safePath(ref) else { throw ReadError.invalid(path) }
-                pending.append(directory.isEmpty ? ref : directory + "/" + ref)
-                references += 1
-            }
-            guard references > 0 else { throw ReadError.invalid(path) }
+            if Self.isManifest(path) { pending += try Self.references(in: data, path: path) }
         }
         var hash = SHA256()
         for path in files.keys.sorted() {

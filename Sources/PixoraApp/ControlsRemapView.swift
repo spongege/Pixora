@@ -14,9 +14,20 @@ struct ControlsRemapView: View {
     @EnvironmentObject private var controllerManager: GameControllerManager
 
     @State private var skinSystem: ConsoleSystem = .nes
-    @State private var capturingRetroButton: RetroButton?
+    @State private var inputSystem: ConsoleSystem = .snes
+    @State private var inputController: String?
     @State private var capturingKeyboardButton: RetroButton?
     @State private var showSkinImporter: Bool = false
+
+    private var selectedProfile: ControllerButtonMapping {
+        controllerManager.profile(system: inputSystem, controller: inputController)
+    }
+
+    private func updateProfile(_ edit: (inout ControllerButtonMapping) -> Void) {
+        var value = selectedProfile
+        edit(&value)
+        controllerManager.saveProfile(value, system: inputSystem, controller: inputController)
+    }
 
     var body: some View {
         Form {
@@ -51,38 +62,33 @@ struct ControlsRemapView: View {
             }
 
             Section("Hardware Controller Button Mapping") {
-                Toggle("Nintendo Face Layout (Swap A↔B & X↔Y)", isOn: $controllerManager.mapping.swapABXY)
-
-                if let target = capturingRetroButton {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text("Press any button on your controller to bind to \(target.displayLabel)...")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(PixoraTheme.accentAmber)
-                        Spacer()
-                        Button("Cancel") {
-                            controllerManager.onCaptureButtonSlot = nil
-                            capturingRetroButton = nil
-                        }
-                        .font(.caption)
+                Picker("Console", selection: $inputSystem) {
+                    ForEach(ConsoleSystem.allCases) { Text($0.shortName).tag($0) }
+                }
+                Picker("Controller", selection: $inputController) {
+                    Text("All Controllers").tag(String?.none)
+                    ForEach(controllerManager.connectedControllers) { ctrl in
+                        Text("\(ctrl.name) · P\(ctrl.playerIndex + 1)").tag(Optional(ctrl.id))
                     }
                 }
-
+                Toggle("Swap Nintendo Face Buttons", isOn: Binding(
+                    get: { selectedProfile.swapABXY }, set: { value in updateProfile { $0.swapABXY = value } }
+                ))
                 ForEach(HardwareButtonSlot.allCases) { slot in
                     Picker(slot.displayName, selection: Binding(
-                        get: { controllerManager.mapping.retroButton(for: slot) },
-                        set: { newBtn in
-                            controllerManager.mapping.set(newBtn, for: slot)
-                        }
+                        get: { selectedProfile.binding(for: slot) },
+                        set: { binding in updateProfile { $0.bind(binding, to: slot) } }
                     )) {
-                        ForEach(RetroButton.allCases, id: \.rawValue) { btn in
-                            Text(btn.displayLabel).tag(btn)
+                        ForEach(RetroButton.allCases, id: \.rawValue) { button in
+                            Text(button.displayLabel).tag(PadBinding.button(button))
+                        }
+                        ForEach(PadShortcut.allCases, id: \.rawValue) { shortcut in
+                            Text(shortcut.title).tag(PadBinding.shortcut(shortcut))
                         }
                     }
                 }
-
-                Button("Reset Controller Defaults") {
-                    controllerManager.resetMapping()
+                Button("Reset This Profile") {
+                    controllerManager.saveProfile(nil, system: inputSystem, controller: inputController)
                 }
             }
 

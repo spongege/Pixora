@@ -40,6 +40,7 @@ public enum HardwareButtonSlot: String, CaseIterable, Codable, Identifiable, Sen
 /// with built-in Standard (Xbox/PS) and Nintendo (Swapped A/B & X/Y) presets.
 public struct ControllerButtonMapping: Codable, Sendable, Equatable {
     public var slotToButton: [String: Int] // HardwareButtonSlot.rawValue -> RetroButton.rawValue
+    public var shortcuts: [String: PadShortcut]?
     public var swapABXY: Bool
 
     public init(
@@ -79,6 +80,7 @@ public struct ControllerButtonMapping: Codable, Sendable, Equatable {
     }
 
     public mutating func set(_ button: RetroButton, for slot: HardwareButtonSlot) {
+        shortcuts?[slot.rawValue] = nil
         slotToButton[slot.rawValue] = button.rawValue
     }
 
@@ -96,5 +98,61 @@ public struct ControllerButtonMapping: Codable, Sendable, Equatable {
         if let data = try? JSONEncoder().encode(self) {
             defaults.set(data, forKey: Self.storageKey)
         }
+    }
+}
+
+public enum PadShortcut: String, Codable, CaseIterable, Sendable {
+    case quickSave, fastForward
+    public var title: String { self == .quickSave ? "Quick Save" : "Toggle Fast-Forward" }
+}
+
+public enum PadBinding: Hashable, Sendable {
+    case button(RetroButton)
+    case shortcut(PadShortcut)
+}
+
+public extension ControllerButtonMapping {
+    func binding(for slot: HardwareButtonSlot) -> PadBinding {
+        if let shortcut = shortcuts?[slot.rawValue] { return .shortcut(shortcut) }
+        return .button(retroButton(for: slot))
+    }
+
+    mutating func bind(_ binding: PadBinding, to slot: HardwareButtonSlot) {
+        switch binding {
+        case .shortcut(let shortcut):
+            if shortcuts == nil { shortcuts = [:] }
+            shortcuts?[slot.rawValue] = shortcut
+        case .button(let button):
+            // The UI edits the effective binding, including the face-layout preference.
+            var conversion = ControllerButtonMapping()
+            conversion.swapABXY = swapABXY
+            conversion.set(button, for: slot)
+            set(conversion.retroButton(for: slot), for: slot)
+        }
+    }
+}
+
+public struct ControllerProfiles: Codable, Sendable {
+    private var profiles: [String: [String: ControllerButtonMapping]] = [:]
+
+    public init() {}
+
+    public func resolve(system: ConsoleSystem, controller: String?, legacy: ControllerButtonMapping) -> ControllerButtonMapping {
+        let entries = profiles[system.rawValue]
+        if let controller, let specific = entries?[controller] { return specific }
+        if let common = entries?[""] { return common }
+        var result = legacy
+        if system == .n64 {
+            for (slot, button) in [(HardwareButtonSlot.faceX, RetroButton.cLeft), (.faceY, .cUp),
+                                   (.r2, .cRight), (.r3, .cDown)] {
+                if legacy.slotToButton[slot.rawValue] == ControllerButtonMapping.standardBindings[slot.rawValue],
+                   legacy.shortcuts?[slot.rawValue] == nil { result.set(button, for: slot) }
+            }
+        }
+        return result
+    }
+
+    public mutating func set(_ value: ControllerButtonMapping?, system: ConsoleSystem, controller: String?) {
+        profiles[system.rawValue, default: [:]][controller ?? ""] = value
     }
 }

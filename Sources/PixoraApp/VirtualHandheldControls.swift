@@ -249,6 +249,14 @@ private struct PadHitZone {
     let kind: Kind
     let frame: CGRect
     let isPill: Bool
+
+    var id: String {
+        switch kind {
+        case .analogStick: return "Stick"
+        case .dpad: return "D-pad"
+        case .button(let button, _, _): return "button-\(button.rawValue)"
+        }
+    }
 }
 
 /// High-responsiveness UIKit multi-touch handheld controller surface supporting all 13 systems:
@@ -268,6 +276,12 @@ struct VirtualHandheldPad: UIViewRepresentable {
     let onStateChanged: (ControllerState) -> Void
     let onAnalogChanged: (AnalogStickState) -> Void
 
+    var placements: [String: TouchPlacement] = [:]
+    var editing = false
+    var selected: String?
+    var select: ((String) -> Void)?
+    var move: ((String, TouchPlacement) -> Void)?
+
     func makeUIView(context: Context) -> HandheldTouchCanvasView {
         let view = HandheldTouchCanvasView()
         view.backgroundColor = .clear
@@ -283,6 +297,12 @@ struct VirtualHandheldPad: UIViewRepresentable {
             uiView.padScale != CGFloat(scale)
         let appearanceChanged = uiView.padOpacity != CGFloat(opacity) || uiView.backgroundURL != customBackgroundImageURL ||
             uiView.sustainedButtons != sustainedButtons || uiView.turboButtons != turboButtons
+        let editsChanged = uiView.placements != placements || uiView.selected != selected || uiView.editing != editing
+        uiView.placements = placements
+        uiView.editing = editing
+        uiView.selected = selected
+        uiView.select = select
+        uiView.move = move
         uiView.system = system
         uiView.skinTheme = skinTheme
         uiView.customSkin = customSkin
@@ -295,7 +315,7 @@ struct VirtualHandheldPad: UIViewRepresentable {
         uiView.turboButtons = turboButtons
         uiView.onStateChanged = onStateChanged
         uiView.onAnalogChanged = onAnalogChanged
-        if layoutChanged { uiView.setNeedsLayout() }
+        if layoutChanged || editsChanged { uiView.setNeedsLayout() }
         if appearanceChanged { uiView.setNeedsDisplay() }
     }
 }
@@ -320,6 +340,14 @@ final class HandheldTouchCanvasView: UIView {
     var turboButtons: Set<RetroButton> = []
     var onStateChanged: ((ControllerState) -> Void)?
     var onAnalogChanged: ((AnalogStickState) -> Void)?
+
+    var placements: [String: TouchPlacement] = [:]
+    var editing = false
+    var selected: String?
+    var select: ((String) -> Void)?
+    var move: ((String, TouchPlacement) -> Void)?
+    private var drag: (touch: UITouch, id: String, offset: CGPoint)?
+    private var draft: TouchPlacement?
 
     private var zones: [PadHitZone] = []
     private var touchToState: [UITouch: ControllerState] = [:]
@@ -464,7 +492,10 @@ final class HandheldTouchCanvasView: UIView {
             list.append(PadHitZone(kind: .button(.start, label: startLabel, color: style.pillColor), frame: CGRect(x: w * 0.5 + 10, y: pillY, width: pillW, height: pillH), isPill: true))
         }
 
-        self.zones = list
+        self.zones = list.map { zone in
+            guard let position = (drag?.id == zone.id ? draft : nil) ?? placements[zone.id] else { return zone }
+            return PadHitZone(kind: zone.kind, frame: position.frame(default: zone.frame, in: bounds), isPill: zone.isPill)
+        }
     }
 
     // MARK: - Multi-Touch Hit Testing (Digital + Continuous Analog)
@@ -483,7 +514,7 @@ final class HandheldTouchCanvasView: UIView {
         return nil
     }
 
-    private func digitalState(at point: CGPoint) -> ControllerState {
+    func digitalState(at point: CGPoint) -> ControllerState {
         var result: ControllerState = []
         for zone in zones {
             let expanded = zone.frame.insetBy(dx: -10, dy: -10)
@@ -539,6 +570,15 @@ final class HandheldTouchCanvasView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if editing {
+            guard drag == nil, let touch = touches.first else { return }
+            let point = touch.location(in: self)
+            guard let zone = zones.reversed().first(where: { $0.frame.contains(point) }) else { return }
+            drag = (touch, zone.id, CGPoint(x: point.x - zone.frame.midX, y: point.y - zone.frame.midY))
+            draft = nil
+            select?(zone.id)
+            return
+        }
         let aRect = analogZone()?.insetBy(dx: -14, dy: -14)
         for touch in touches {
             let pt = touch.location(in: self)
@@ -554,6 +594,17 @@ final class HandheldTouchCanvasView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if editing {
+            guard let drag, touches.contains(drag.touch), bounds.width > 0, bounds.height > 0 else { return }
+            let p = drag.touch.location(in: self)
+            var position = placements[drag.id] ?? TouchPlacement()
+            position.x = min(1, max(0, Double((p.x - drag.offset.x) / bounds.width)))
+            position.y = min(1, max(0, Double((p.y - drag.offset.y) / bounds.height)))
+            draft = position
+            rebuildZones()
+            setNeedsDisplay()
+            return
+        }
         for touch in touches {
             if touch === analogTouch {
                 updateAnalogStick(for: touch)
@@ -565,6 +616,14 @@ final class HandheldTouchCanvasView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if editing {
+            if let drag, touches.contains(drag.touch) {
+                if let draft { placements[drag.id] = draft; move?(drag.id, draft) }
+                self.drag = nil
+                draft = nil
+            }
+            return
+        }
         for touch in touches {
             if touch === analogTouch {
                 analogTouch = nil
@@ -579,7 +638,9 @@ final class HandheldTouchCanvasView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        touchesEnded(touches, with: event)
+        if editing {
+            if let drag, touches.contains(drag.touch) { self.drag = nil; draft = nil; setNeedsLayout() }
+        } else { touchesEnded(touches, with: event) }
     }
 
     // MARK: - Authentic Retro Handheld Chassis Rendering
@@ -640,6 +701,13 @@ final class HandheldTouchCanvasView: UIView {
                     ctx: ctx
                 )
             }
+        }
+        if editing, let zone = zones.first(where: { $0.id == selected }) {
+            ctx.setAlpha(1)
+            UIColor.white.setStroke()
+            let outline = UIBezierPath(roundedRect: zone.frame.insetBy(dx: -2, dy: -2), cornerRadius: 8)
+            outline.lineWidth = 2
+            outline.stroke()
         }
         ctx.restoreGState()
     }

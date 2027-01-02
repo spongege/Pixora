@@ -35,6 +35,7 @@ struct GameInfoSheet: View {
                     .padding(.vertical, 4)
                 }
 
+                Section("Launch Readiness") { GameRepairControls(game: game) }
                 Section("Play Statistics") {
                     if let url = GameLaunchLink.url(for: game) {
                         ShareLink(item: url) { Label("Share Game Shortcut", systemImage: "link") }

@@ -18,6 +18,38 @@ public final class GameControllerManager: ObservableObject {
     @Published public var mapping: ControllerButtonMapping {
         didSet { mapping.save() }
     }
+    @Published public private(set) var profiles: ControllerProfiles
+    private static let profileKey = "pixora.controllerProfiles.v1"
+    private var system: ConsoleSystem?
+    private var held: [Int: [HardwareButtonSlot: PadBinding]] = [:]
+    public var onShortcut: ((PadShortcut) -> Void)?
+
+    public func activate(_ system: ConsoleSystem?) {
+        self.system = system
+        clearInputs()
+    }
+
+    public func profile(system: ConsoleSystem, controller: String?) -> ControllerButtonMapping {
+        profiles.resolve(system: system, controller: controller, legacy: mapping)
+    }
+
+    public func saveProfile(_ value: ControllerButtonMapping?, system: ConsoleSystem, controller: String?) {
+        profiles.set(value, system: system, controller: controller)
+        UserDefaults.standard.set(try? JSONEncoder().encode(profiles), forKey: Self.profileKey)
+    }
+
+    private func clearInputs() {
+        held.removeAll()
+        states.removeAll()
+        dpadStates.removeAll()
+        stickDigitalStates.removeAll()
+        analogStates.removeAll()
+        for player in 0..<4 {
+            onInputChanged?([], player)
+            onAnalogChanged?(.zero, player)
+        }
+    }
+
     public var hasHardwareController: Bool { !connectedControllers.isEmpty }
 
     public var onInputChanged: ((ControllerState, Int) -> Void)?
@@ -26,6 +58,8 @@ public final class GameControllerManager: ObservableObject {
     /// Optional one-shot capture handler used by the interactive controller remapper UI.
     public var onCaptureButtonSlot: ((HardwareButtonSlot) -> Void)?
 
+    private var bindingGeneration = 0
+    private var deviceIDs: [ObjectIdentifier: String] = [:]
     private var states: [Int: ControllerState] = [:]
     private var dpadStates: [Int: ControllerState] = [:]
     private var stickDigitalStates: [Int: ControllerState] = [:]
@@ -37,6 +71,9 @@ public final class GameControllerManager: ObservableObject {
     private static let analogDeadzone: Float = 0.08
 
     public init() {
+        self.profiles = UserDefaults.standard.data(forKey: Self.profileKey).flatMap {
+            try? JSONDecoder().decode(ControllerProfiles.self, from: $0)
+        } ?? ControllerProfiles()
         self.mapping = ControllerButtonMapping.load()
         startDiscovery()
     }
@@ -67,6 +104,10 @@ public final class GameControllerManager: ObservableObject {
 
     public func assignController(id: String, toPlayer player: Int) {
         let clamped = max(0, min(player, 3))
+        if let old = connectedControllers.first(where: { $0.id == id }),
+           let occupant = connectedControllers.first(where: { $0.playerIndex == clamped && $0.id != id }) {
+            customPlayerOverrides[occupant.id] = old.playerIndex
+        }
         customPlayerOverrides[id] = clamped
         refreshControllers()
     }
@@ -77,14 +118,31 @@ public final class GameControllerManager: ObservableObject {
 
     public func refreshControllers() {
         let active = GCController.controllers().filter { $0.extendedGamepad != nil || $0.microGamepad != nil }
+        clearInputs()
+        bindingGeneration += 1
+        let current = Set(active.map { ObjectIdentifier($0) })
+        deviceIDs = deviceIDs.filter { current.contains($0.key) }
+        var used = Set(deviceIDs.values)
         var infos: [ConnectedControllerInfo] = []
         var activePlayers = Set<Int>()
 
         for (index, controller) in active.prefix(4).enumerated() {
-            let cid = "\(index)_\(controller.vendorName ?? "controller")"
-            let player = customPlayerOverrides[cid] ?? index
+            let family = (controller.vendorName ?? "Game Controller") + " · " + controller.productCategory
+            let object = ObjectIdentifier(controller)
+            let cid: String
+            if let existing = deviceIDs[object] {
+                cid = existing
+            } else {
+                var ordinal = 1
+                while used.contains("\(family) #\(ordinal)") { ordinal += 1 }
+                cid = "\(family) #\(ordinal)"
+                deviceIDs[object] = cid
+                used.insert(cid)
+            }
+            let preferred = customPlayerOverrides[cid] ?? index
+            let player = activePlayers.contains(preferred) ? ((0..<4).first { !activePlayers.contains($0) } ?? index) : preferred
             controller.playerIndex = gcPlayerIndex(for: player)
-            bind(controller: controller, player: player)
+            bind(controller: controller, player: player, profileID: cid)
             activePlayers.insert(player)
             infos.append(ConnectedControllerInfo(
                 id: cid,
@@ -116,21 +174,32 @@ public final class GameControllerManager: ObservableObject {
         }
     }
 
-    private func bind(controller: GCController, player: Int) {
+    private func bind(controller: GCController, player: Int, profileID: String) {
+        let generation = bindingGeneration
         let profile = controller.physicalInputProfile
 
         let handleSlot: (HardwareButtonSlot, Bool) -> Void = { [weak self] slot, pressed in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.bindingGeneration == generation else { return }
                 if pressed, let capture = self.onCaptureButtonSlot {
                     self.onCaptureButtonSlot = nil
                     capture(slot)
                     return
                 }
-                let btn = self.mapping.retroButton(for: slot)
-                var cur = self.states[player] ?? []
-                cur.set(btn, pressed: pressed)
-                self.states[player] = cur
+                if pressed {
+                    guard self.held[player]?[slot] == nil else { return }
+                    let map = self.system.map { self.profile(system: $0, controller: profileID) } ?? self.mapping
+                    let binding = map.binding(for: slot)
+                    self.held[player, default: [:]][slot] = binding
+                    if case .shortcut(let action) = binding { self.onShortcut?(action) }
+                } else {
+                    self.held[player]?[slot] = nil
+                }
+                var current = ControllerState()
+                if let active = self.held[player] {
+                    for case .button(let button) in active.values { current.set(button, pressed: true) }
+                }
+                self.states[player] = current
                 self.emitMerged(player: player)
             }
         }
@@ -161,7 +230,7 @@ public final class GameControllerManager: ObservableObject {
         if let dpad = profile.dpads[GCInputDirectionPad] {
             dpad.valueChangedHandler = { [weak self] _, x, y in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.bindingGeneration == generation else { return }
                     var d: ControllerState = []
                     if x < -0.5 { d.insert(.left) }
                     if x > 0.5  { d.insert(.right) }
@@ -177,7 +246,7 @@ public final class GameControllerManager: ObservableObject {
             let threshold = Self.stickDigitalThreshold
             leftStick.valueChangedHandler = { [weak self] _, x, y in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.bindingGeneration == generation else { return }
                     var d: ControllerState = []
                     if x < -threshold { d.insert(.left) }
                     if x > threshold  { d.insert(.right) }
@@ -198,7 +267,7 @@ public final class GameControllerManager: ObservableObject {
         if let rightStick = profile.dpads[GCInputRightThumbstick] {
             rightStick.valueChangedHandler = { [weak self] _, x, y in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.bindingGeneration == generation else { return }
                     var a = self.analogStates[player] ?? .zero
                     a.rx = Self.scaleAxis(x)
                     a.ry = Self.scaleAxis(-y)

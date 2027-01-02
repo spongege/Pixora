@@ -24,6 +24,7 @@ final class AppCoordinator: ObservableObject {
     let importer: ROMImporter
     let wifiServer: WiFiImportServer
     let coreRegistry: CoreRegistry
+    private let searchIndex = LibrarySearchIndex()
     let controllerManager: GameControllerManager
     let inputAggregator: InputAggregator
     let haptics: HapticsEngine
@@ -48,6 +49,7 @@ final class AppCoordinator: ObservableObject {
     @Published private(set) var lastImport: ImportSummary?
     @Published private(set) var recentSaves: [(game: GameEntry, state: SaveStateRecord)] = []
     @Published var errorMessage: String?
+    @Published var repairGame: GameEntry?
     @Published var isGameplayPresented: Bool = false
     @Published var pauseMenuRequested: Bool = false
     @Published var totalStorageBytes: Int64 = 0
@@ -119,6 +121,17 @@ final class AppCoordinator: ObservableObject {
             inputAggregator?.updateHardwareAnalog(analog, player: player)
         }
 
+        controllerManager.onShortcut = { [weak self] shortcut in
+            guard let self, self.isGameplayPresented, self.session.state == .running else { return }
+            switch shortcut {
+            case .fastForward: self.session.toggleFastForward()
+            case .quickSave:
+                Task {
+                    do { _ = try await self.session.quickSave() }
+                    catch { self.errorMessage = error.localizedDescription }
+                }
+            }
+        }
         controllerManager.onMenuTriggered = { [weak self] in
             guard let self, self.isGameplayPresented else { return }
             self.session.pause()
@@ -210,6 +223,7 @@ final class AppCoordinator: ObservableObject {
 
     func refreshLibrary() async {
         games = await store.allGames(sortedBy: settings.librarySortOrder)
+        searchIndex.update(games)
         allCollections = await store.allCollectionNames()
         recentSaves = await saveManager.recentCheckpoints(for: games, limit: 6)
     }
@@ -310,6 +324,12 @@ final class AppCoordinator: ObservableObject {
             errorMessage = EmulationError.noCoreAvailable(game.system).localizedDescription
             return
         }
+        let paths = self.paths
+        let readiness = await Task.detached(priority: .userInitiated) { GameReadiness.check(game, paths: paths) }.value
+        guard readiness == .ready else {
+            repairGame = game
+            return
+        }
         let battery: Data?
         do {
             if let batteryVersion { battery = try await saveManager.batteryData(from: batteryVersion, for: game) }
@@ -328,6 +348,7 @@ final class AppCoordinator: ObservableObject {
             )
             audioEngine.updateVolume(settings.audioVolume, isMuted: settings.isMuted)
             audioEngine.start(ringBuffer: session.audioRingPointer, sampleRate: session.sampleRate)
+            controllerManager.activate(game.system)
             isGameplayPresented = true
             pauseMenuRequested = false
         } catch {
@@ -425,6 +446,7 @@ final class AppCoordinator: ObservableObject {
         defer { changingGame = false }
         audioEngine.stop()
         inputAggregator.resetAll()
+        controllerManager.activate(nil)
         await session.stop(autoSave: settings.autoSaveOnExit)
         isGameplayPresented = false
         pauseMenuRequested = false

@@ -18,6 +18,17 @@ public final class MetalGameRenderer: NSObject, MTKViewDelegate {
     private var contentAspectRatio: Double = 4.0 / 3.0
     private var lastFrameSequence: UInt64 = 0
 
+    public var slice: DSScreenSlice = .full {
+        didSet {
+            if oldValue != slice {
+                lastFrameSequence = 0
+                sourceHeight = 0
+                gameTexture = nil
+            }
+        }
+    }
+    private var sourceHeight = 0
+    private var sourceRows = 0..<0
     public var videoFilter: VideoFilter = .sharpPixel
     public var aspectMode: AspectMode = .nativeAspect
     public private(set) var lastNDCScale: SIMD2<Float> = SIMD2<Float>(1, 1)
@@ -55,11 +66,18 @@ public final class MetalGameRenderer: NSObject, MTKViewDelegate {
         autoreleasepool {
             // Pull latest framebuffer from emulation thread only when sequence changed
             lastFrameSequence = frameExchange.consumeIfUpdated(lastSequence: lastFrameSequence) { ptr, w, h, aspect in
-                self.contentAspectRatio = aspect > 0.1 ? aspect : Double(w) / Double(max(1, h))
-                self.ensureTexture(width: w, height: h)
+                guard let rows = self.slice.rows(width: w, height: h) else {
+                    self.sourceHeight = 0
+                    self.gameTexture = nil
+                    return
+                }
+                self.sourceHeight = h
+                self.sourceRows = rows
+                self.contentAspectRatio = self.slice == .full && aspect > 0.1 ? aspect : Double(w) / Double(rows.count)
+                self.ensureTexture(width: w, height: rows.count)
                 guard let tex = self.gameTexture else { return }
-                let region = MTLRegionMake2D(0, 0, w, h)
-                tex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: w * MemoryLayout<UInt32>.size)
+                let region = MTLRegionMake2D(0, 0, w, rows.count)
+                tex.replace(region: region, mipmapLevel: 0, withBytes: ptr.advanced(by: rows.lowerBound * w), bytesPerRow: w * MemoryLayout<UInt32>.size)
             }
 
             guard let drawable = view.currentDrawable,
@@ -125,6 +143,11 @@ public final class MetalGameRenderer: NSObject, MTKViewDelegate {
         guard abs(gx) <= 1.02 && abs(gy) <= 1.02 else { return .released }
         let cx = max(-1.0, min(1.0, gx))
         let cy = max(-1.0, min(1.0, gy))
+        if slice != .full {
+            guard slice == .bottom, sourceHeight > 0 else { return .released }
+            return TouchPointerState(x: Int16(cx * 32767), y: slice.pointerY(unit: (cy + 1) / 2, rows: sourceRows, height: sourceHeight),
+                                     isPressed: true)
+        }
         return TouchPointerState(x: Int16(cx * 32767.0), y: Int16(cy * 32767.0), isPressed: true)
     }
 
