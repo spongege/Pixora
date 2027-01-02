@@ -52,7 +52,7 @@ public actor LibraryStore {
         if !loaded { _ = try load() }
         if let existing = game(sha256: entry.sha256) {
             let url = paths.romURL(for: existing)
-            if (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) != data.count {
+            if !FileManager.default.isReadableFile(atPath: url.path) || (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) != data.count {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: url, options: .atomic)
             }

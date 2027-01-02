@@ -66,7 +66,22 @@ jobs:
       - name: Exercise the iPhone touch surface and app integration
         run: |
           set -eu
-          device="$(xcodebuild -quiet -project Pixora.xcodeproj -scheme Pixora-iOS -showdestinations | python3 -c 'import re,sys; print(next(re.search(r"id:([0-9A-Fa-f-]{36})", s)[1] for s in sys.stdin if "platform:iOS Simulator" in s and "name:iPhone" in s and re.search(r"id:([0-9A-Fa-f-]{36})", s)))')"
+          destinations="$RUNNER_TEMP/pixora-test-destinations.txt"
+          xcodebuild -project Pixora.xcodeproj -scheme Pixora-iOS -showdestinations > "$destinations" 2>&1
+          device="$(python3 - "$destinations" <<'PYTHON'
+          import pathlib, re, sys
+          text = pathlib.Path(sys.argv[1]).read_text()
+          for line in text.splitlines():
+              if re.search(r"platform:\s*iOS Simulator", line) and re.search(r"name:\s*iPhone", line):
+                  match = re.search(r"\bid:\s*([0-9a-fA-F-]{36})", line)
+                  if match:
+                      print(match[1])
+                      break
+          else:
+              print("::error::No available iPhone destination: " + " ".join(text.split())[:2200], file=sys.stderr)
+              raise SystemExit(1)
+          PYTHON
+          )"
           ./scripts/ci-run.sh xcodebuild test -project Pixora.xcodeproj -scheme Pixora-iOS -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
 
   iphone:
